@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafeNet — Police Command Dashboard</title>
+  <meta name="description" content="Real-time emergency response coordination dashboard for police and administrators." />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Socket.io client -->
+  <script src="/socket.io/socket.io.js"></script>
+
+  <!-- Dashboard CSS -->
+  <link rel="stylesheet" href="css/dashboard.css" />
+</head>
+<body class="dashboard-page">
+
+<!-- ═══════════════════════════════════════════════════════ TOP NAV ══ -->
+<nav class="top-nav">
+  <div class="nav-brand">
+    <div class="shield-icon shield-sm">
+      <svg viewBox="0 0 40 48" fill="none"><path d="M20 2L4 9v14c0 10.5 6.8 20.3 16 23 9.2-2.7 16-12.5 16-23V9L20 2z" fill="url(#sg2)"/><path d="M14 24l4 4 8-8" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="sg2" x1="20" y1="2" x2="20" y2="48" gradientUnits="userSpaceOnUse"><stop stop-color="#e11d48"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs></svg>
+    </div>
+    <span>SafeNet <em>Command</em></span>
+  </div>
+
+  <div class="nav-status">
+    <div id="socketStatus" class="status-dot status-disconnected"></div>
+    <span id="socketStatusText">Connecting…</span>
+  </div>
+
+  <div class="nav-actions">
+    <button class="btn-icon" id="btnToggleSound" title="Toggle alert sound">
+      <svg id="soundOnIcon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.707.707L4.586 13H2a1 1 0 01-1-1V8a1 1 0 011-1h2.586l3.707-3.707a1 1 0 011.09-.217zM14.657 2.929a1 1 0 011.414 0A9.972 9.972 0 0119 10a9.972 9.972 0 01-2.929 7.071 1 1 0 01-1.414-1.414A7.971 7.971 0 0017 10c0-2.21-.894-4.208-2.343-5.657a1 1 0 010-1.414zm-2.829 2.828a1 1 0 011.415 0A5.983 5.983 0 0115 10a5.984 5.984 0 01-1.757 4.243 1 1 0 01-1.415-1.415A3.984 3.984 0 0013 10a3.983 3.983 0 00-1.172-2.828 1 1 0 010-1.415z" clip-rule="evenodd"/></svg>
+    </button>
+    <div class="nav-user" id="navUser">
+      <div class="avatar">A</div>
+      <span id="navUserName">Admin</span>
+    </div>
+    <button class="btn-logout" id="btnLogout">Sign Out</button>
+  </div>
+</nav>
+
+<!-- ═══════════════════════════════════════════════════════ MAIN LAYOUT ══ -->
+<div class="dashboard-layout">
+
+  <!-- ── LEFT SIDEBAR ── -->
+  <aside class="sidebar">
+
+    <!-- Stats row -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <span class="stat-value" id="statActive">0</span>
+        <span class="stat-label">Active</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statVolunteers">0</span>
+        <span class="stat-label">Volunteers</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statResolved">0</span>
+        <span class="stat-label">Resolved</span>
+      </div>
+    </div>
+
+    <!-- Incident Feed -->
+    <div class="sidebar-section">
+      <div class="section-header">
+        <h2>Live Incidents</h2>
+        <span class="badge-count" id="incidentCount">0</span>
+      </div>
+      <div id="incidentFeed" class="incident-feed">
+        <div class="empty-state">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.955 11.955 0 003 10.5c0 5.592 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.57-.598-3.75h-.152c-3.196 0-6.1-1.249-8.25-3.286z"/>
+          </svg>
+          <p>No active incidents</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Audio Player Panel -->
+    <div class="sidebar-section" id="audioSection" style="display:none">
+      <div class="section-header">
+        <h2>Live Audio</h2>
+        <div class="audio-status-dot" id="audioStatusDot"></div>
+      </div>
+      <div class="audio-panel">
+        <div class="audio-wave" id="audioWave">
+          <span></span><span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="audio-info">
+          <span id="audioIncidentId">—</span>
+          <span id="audioChunkCount">0 chunks received</span>
+        </div>
+        <audio id="audioPlayer" controls style="width:100%;margin-top:8px;display:none"></audio>
+      </div>
+    </div>
+
+    <!-- Volunteer Vetting Panel -->
+    <div class="sidebar-section">
+      <div class="section-header">
+        <h2>Volunteer Vetting</h2>
+        <button class="btn-refresh" id="btnRefreshVetting" title="Refresh">↻</button>
+      </div>
+      <div id="vettingList" class="vetting-list">
+        <div class="empty-state small">No pending approvals</div>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- ── MAIN MAP AREA ── -->
+  <main class="map-area">
+    <div id="map"></div>
+
+    <!-- Map overlay — selected incident info -->
+    <div class="map-overlay" id="mapOverlay" style="display:none">
+      <div class="overlay-card">
+        <div class="overlay-header">
+          <div class="pulse-dot"></div>
+          <span id="overlayTitle">ACTIVE EMERGENCY</span>
+          <button class="overlay-close" id="overlayClose">✕</button>
+        </div>
+        <div class="overlay-body">
+          <div class="overlay-row">
+            <span class="overlay-label">Victim</span>
+            <span class="overlay-value" id="overlayVictim">—</span>
+          </div>
+          <div class="overlay-row">
+            <span class="overlay-label">Time</span>
+            <span class="overlay-value" id="overlayTime">—</span>
+          </div>
+          <div class="overlay-row">
+            <span class="overlay-label">Volunteers</span>
+            <span class="overlay-value" id="overlayVolCount">0 notified</span>
+          </div>
+          <div class="overlay-row">
+            <span class="overlay-label">Coordinates</span>
+            <span class="overlay-value" id="overlayCoords">—</span>
+          </div>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn-resolve" id="btnResolve">Mark Resolved</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ MODALS ══ -->
+
+<!-- Volunteer ID Card Review Modal -->
+<div class="modal-overlay hidden" id="vetModal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3>Volunteer ID Verification</h3>
+      <button class="modal-close" id="vetModalClose">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="vet-profile">
+        <div class="vet-avatar" id="vetAvatar">V</div>
+        <div class="vet-info">
+          <h4 id="vetName">—</h4>
+          <p id="vetEmail">—</p>
+          <p id="vetPhone">—</p>
+          <p id="vetDate">—</p>
+        </div>
+      </div>
+      <div class="id-card-preview">
+        <p class="id-card-label">Uploaded Government ID</p>
+        <img id="vetIdImage" src="" alt="ID Card" class="id-card-img" />
+        <a id="vetIdLink" href="#" target="_blank" class="id-card-link">Open full image ↗</a>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-reject" id="btnReject">✗ Reject</button>
+      <button class="btn-approve" id="btnApprove">✓ Approve Volunteer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast notification -->
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- Dashboard JS -->
+<script src="js/dashboard.js"></script>
+</body>
+</html>
