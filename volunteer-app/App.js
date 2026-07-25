@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet, View, Text, TouchableOpacity, Switch,
   Alert, ScrollView, TextInput, Image, StatusBar,
+  Linking, Platform,
 } from 'react-native';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
@@ -54,6 +55,9 @@ export default function VolunteerApp() {
   const [name, setName]         = useState('');
   const [phone, setPhone]       = useState('');
   const [idImage, setIdImage]   = useState(null);
+  const [volStatus, setVolStatus] = useState(null); // PENDING | APPROVED | REJECTED
+  const [isActive, setIsActive] = useState(false);
+  const [hasIdUploaded, setHasIdUploaded] = useState(false);
 
   // Load saved token
   useEffect(() => {
@@ -76,6 +80,7 @@ export default function VolunteerApp() {
         { headers: { Authorization: `Bearer ${tok}` } });
       setVolStatus(res.data.status);
       setIsActive(res.data.is_active);
+      setHasIdUploaded(!!res.data.id_card_url);
     } catch (_) {}
   };
 
@@ -118,6 +123,15 @@ export default function VolunteerApp() {
     socketRef.current.emit('volunteer:accept_alert', { incidentId });
     // Start streaming volunteer's location to dashboard
     startLocationStreaming(tok, incidentId);
+
+    // Launch Navigation (Google Maps / Apple Maps)
+    if (activeAlert?.victimLat && activeAlert?.victimLng) {
+      const scheme = Platform.OS === 'ios' ? 'maps:' : 'geo:';
+      const url = Platform.OS === 'ios'
+        ? `maps://app?daddr=${activeAlert.victimLat},${activeAlert.victimLng}`
+        : `google.navigation:q=${activeAlert.victimLat},${activeAlert.victimLng}`;
+      Linking.openURL(url).catch(err => console.error('Error opening maps', err));
+    }
   };
 
   const startLocationStreaming = async (tok, incidentId) => {
@@ -135,7 +149,6 @@ export default function VolunteerApp() {
     );
   };
 
-  // ── Active Toggle ────────────────────────────────────────────────────────
   const toggleActive = async (val) => {
     if (volStatus !== 'APPROVED') {
       Alert.alert('Not Approved', 'Your account must be approved before going active.'); return;
@@ -146,7 +159,20 @@ export default function VolunteerApp() {
         { headers: { Authorization: `Bearer ${token}` } }
       );
       setIsActive(val);
-      if (val) startBackgroundLocation();
+      if (val) {
+        startBackgroundLocation();
+        // Force an immediate location update to the DB so we can receive alerts instantly!
+        try {
+          const { status } = await Location.requestForegroundPermissionsAsync();
+          if (status === 'granted') {
+            const loc = await Location.getCurrentPositionAsync({});
+            await axios.post(`${SERVER_URL}/api/volunteer/location`,
+              { lat: loc.coords.latitude, lng: loc.coords.longitude },
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+          }
+        } catch(e) { console.warn(e); }
+      }
       else Location.stopLocationUpdatesAsync(BG_TASK_NAME).catch(() => {});
     } catch (err) {
       Alert.alert('Error', err.response?.data?.error || 'Failed to update status');
@@ -304,7 +330,8 @@ export default function VolunteerApp() {
         <Text style={[s.statusValue, { color: volStatus === 'APPROVED' ? '#10b981' : volStatus === 'REJECTED' ? '#e11d48' : '#f59e0b' }]}>
           ● {volStatus || 'NOT SUBMITTED'}
         </Text>
-        {volStatus === 'PENDING' && <Text style={s.statusNote}>Admin is reviewing your ID. Please wait.</Text>}
+        {volStatus === 'PENDING' && hasIdUploaded && <Text style={s.statusNote}>Admin is reviewing your ID. Please wait.</Text>}
+        {volStatus === 'PENDING' && !hasIdUploaded && <Text style={s.statusNote}>Please upload your ID below to get verified.</Text>}
         {volStatus === 'REJECTED' && <Text style={s.statusNote}>Your ID was rejected. Please re-upload a clearer image.</Text>}
       </View>
 
@@ -323,7 +350,7 @@ export default function VolunteerApp() {
       )}
 
       {/* ID Upload */}
-      {(!volStatus || volStatus === 'REJECTED') && (
+      {(!volStatus || (volStatus === 'PENDING' && !hasIdUploaded) || volStatus === 'REJECTED') && (
         <View style={s.card}>
           <Text style={s.cardTitle}>Upload Government ID</Text>
           <Text style={s.cardSub}>Required for volunteer verification. Accepted: Driver's License, National ID.</Text>

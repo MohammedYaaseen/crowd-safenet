@@ -429,9 +429,207 @@
   });
   document.getElementById('btnRefreshVetting').addEventListener('click', refreshVetting);
 
+  // ── Phase 3: Volunteer DB & Asset Tracking ─────────────────────────────────
+  const activeVolLayerGroup = L.layerGroup().addTo(map);
+  const globalVolMarkers = {}; // { volId: L.Marker }
+
+  async function fetchVolunteersAndPlot() {
+    const data = await api('GET', '/api/admin/volunteers/all');
+    if (!data) return;
+
+    // 1. Populate DB Table
+    const tbody = document.getElementById('volDbTableBody');
+    if (tbody) {
+      tbody.innerHTML = '';
+      data.forEach(v => {
+        const tr = document.createElement('tr');
+        tr.style.borderBottom = '1px solid #334155';
+        const isOnline = v.is_active ? '<span style="color:#22c55e">● Online</span>' : '<span style="color:#64748b">Offline</span>';
+        tr.innerHTML = `
+          <td style="padding: 12px 16px; color: #f1f5f9;">${v.name}</td>
+          <td style="padding: 12px 16px; color: #cbd5e1;">${v.phone}<br><small style="color:#64748b">${v.email}</small></td>
+          <td style="padding: 12px 16px;">
+            <span style="background: ${v.status === 'APPROVED' ? '#065f46' : '#9a3412'}; color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px;">
+              ${v.status}
+            </span>
+          </td>
+          <td style="padding: 12px 16px;">${isOnline}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // 2. Plot Active Volunteers on Map
+    data.forEach(v => {
+      if (v.is_active && v.loc_wkt) {
+        // Parse POINT(lng lat)
+        const match = v.loc_wkt.match(/POINT\(([^ ]+) ([^)]+)\)/);
+        if (match) {
+          const lng = parseFloat(match[1]);
+          const lat = parseFloat(match[2]);
+          if (!globalVolMarkers[v.id]) {
+            globalVolMarkers[v.id] = L.marker([lat, lng], { icon: createVolunteerIcon() })
+              .bindPopup(`<strong>🔵 ${v.name}</strong><br>${v.phone}`);
+            activeVolLayerGroup.addLayer(globalVolMarkers[v.id]);
+          } else {
+            globalVolMarkers[v.id].setLatLng([lat, lng]);
+          }
+        }
+      } else {
+        if (globalVolMarkers[v.id]) {
+          activeVolLayerGroup.removeLayer(globalVolMarkers[v.id]);
+          delete globalVolMarkers[v.id];
+        }
+      }
+    });
+  }
+
+  const volCard = document.getElementById('statCardVolunteers');
+  if (volCard) volCard.addEventListener('click', () => {
+    fetchVolunteersAndPlot();
+    document.getElementById('volDbModal').classList.remove('hidden');
+  });
+
+  const volDbClose = document.getElementById('volDbModalClose');
+  if (volDbClose) volDbClose.addEventListener('click', () => {
+    document.getElementById('volDbModal').classList.add('hidden');
+  });
+
+  const toggleVol = document.getElementById('toggleVolunteers');
+  if (toggleVol) toggleVol.addEventListener('change', (e) => {
+    if (e.target.checked) map.addLayer(activeVolLayerGroup);
+    else map.removeLayer(activeVolLayerGroup);
+  });
+
+  // ── Phase 3: Resolved History ───────────────────────────────────────────────
+  async function fetchResolvedIncidents() {
+    const data = await api('GET', '/api/admin/incidents?status=RESOLVED');
+    if (!data) return;
+
+    const feed = document.getElementById('resolvedFeed');
+    const countBadge = document.getElementById('resolvedCount');
+    if (countBadge) countBadge.textContent = data.length;
+    
+    if (feed) {
+      feed.innerHTML = '';
+      if (!data.length) {
+        feed.innerHTML = '<div class="empty-state small">No history</div>';
+        return;
+      }
+      data.forEach(inc => {
+        const card = document.createElement('div');
+        card.className = 'incident-card';
+        card.style.opacity = '0.8';
+        card.innerHTML = `
+          <div class="incident-card-header">
+            <span class="incident-id">${inc.id.slice(0, 8)}…</span>
+            <span class="incident-time">${new Date(inc.created_at).toLocaleDateString()}</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span class="incident-victim">${inc.victim_name || 'Unknown'}</span>
+            <span class="incident-status status-resolved">✓ RESOLVED</span>
+          </div>
+          <div class="incident-coords">Volunteers Involved: ${inc.volunteer_count || 0}</div>
+        `;
+        card.addEventListener('click', () => openIncidentReport(inc.id));
+        feed.appendChild(card);
+      });
+    }
+  }
+
+  // ── Phase 3: Incident Report & Audio Playback ───────────────────────────────
+  let currentEvidenceQueue = [];
+  let currentEvidenceIndex = 0;
+  const audioPlayer = document.getElementById('evidenceAudioPlayer');
+
+  async function openIncidentReport(incidentId) {
+    document.getElementById('incidentReportModal').classList.remove('hidden');
+    document.getElementById('reportTitle').textContent = `Incident ${incidentId.slice(0,8)} Report`;
+    document.getElementById('reportVolunteersList').innerHTML = '<p style="color:#94a3b8">Loading...</p>';
+    
+    // Fetch deep details (Who saved whom)
+    const incData = await api('GET', `/api/incident/${incidentId}`);
+    if (incData) {
+      document.getElementById('reportVictimName').textContent = incData.victim?.name || 'Unknown';
+      document.getElementById('reportVictimPhone').textContent = incData.victim?.phone || 'No phone';
+      document.getElementById('reportTime').textContent = `Reported: ${new Date(incData.created_at).toLocaleString()}`;
+      
+      const vList = document.getElementById('reportVolunteersList');
+      vList.innerHTML = '';
+      if (incData.volunteers && incData.volunteers.length) {
+        incData.volunteers.forEach(v => {
+          const div = document.createElement('div');
+          div.style.padding = '8px 0';
+          div.style.borderBottom = '1px solid #334155';
+          const icon = v.status === 'ACCEPTED' ? '✓' : '—';
+          const color = v.status === 'ACCEPTED' ? '#22c55e' : '#94a3b8';
+          div.innerHTML = `
+            <div style="display:flex;justify-content:space-between;">
+              <span style="color:#f1f5f9">${v.name} <small style="color:#64748b">(${v.phone})</small></span>
+              <span style="color:${color}; font-size:12px; font-weight:bold;">${icon} ${v.status}</span>
+            </div>
+          `;
+          vList.appendChild(div);
+        });
+      } else {
+        vList.innerHTML = '<p style="color:#94a3b8; font-size:13px;">No volunteers responded.</p>';
+      }
+    }
+
+    // Fetch Audio Evidence
+    const audioData = await api('GET', `/api/audio/${incidentId}`);
+    const btnPlay = document.getElementById('btnPlayEvidence');
+    if (audioData && audioData.length) {
+      currentEvidenceQueue = audioData.map(a => a.url);
+      currentEvidenceIndex = 0;
+      document.getElementById('audioProgressText').textContent = `${audioData.length} chunks available`;
+      btnPlay.disabled = false;
+    } else {
+      currentEvidenceQueue = [];
+      document.getElementById('audioProgressText').textContent = 'No audio recorded';
+      btnPlay.disabled = true;
+    }
+  }
+
+  const btnPlay = document.getElementById('btnPlayEvidence');
+  if (btnPlay) {
+    btnPlay.addEventListener('click', () => {
+      if (currentEvidenceQueue.length === 0) return;
+      currentEvidenceIndex = 0;
+      playNextEvidenceChunk();
+    });
+  }
+
+  function playNextEvidenceChunk() {
+    if (currentEvidenceIndex >= currentEvidenceQueue.length) {
+      document.getElementById('audioProgressText').textContent = `Playback complete (${currentEvidenceQueue.length} chunks)`;
+      return;
+    }
+    document.getElementById('audioProgressText').textContent = `Playing chunk ${currentEvidenceIndex + 1} of ${currentEvidenceQueue.length}`;
+    audioPlayer.src = currentEvidenceQueue[currentEvidenceIndex];
+    audioPlayer.play().catch(e => console.error('Playback failed', e));
+  }
+
+  if (audioPlayer) {
+    audioPlayer.addEventListener('ended', () => {
+      currentEvidenceIndex++;
+      playNextEvidenceChunk();
+    });
+  }
+
+  const reportClose = document.getElementById('reportModalClose');
+  if (reportClose) reportClose.addEventListener('click', () => {
+    document.getElementById('incidentReportModal').classList.add('hidden');
+    if(audioPlayer) audioPlayer.pause();
+  });
+
   // ── Init ────────────────────────────────────────────────────────────────────
   refreshStats();
+  fetchVolunteersAndPlot();
+  fetchResolvedIncidents();
   setInterval(refreshStats, 30000);
   setInterval(refreshVetting, 60000);
+  setInterval(fetchVolunteersAndPlot, 60000); // refresh locations
+  setInterval(fetchResolvedIncidents, 60000);
 
 })();

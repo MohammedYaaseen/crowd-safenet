@@ -60,9 +60,9 @@
         <span class="stat-value" id="statActive">0</span>
         <span class="stat-label">Active</span>
       </div>
-      <div class="stat-card">
+      <div class="stat-card" id="statCardVolunteers" style="cursor: pointer;" title="Click to view all volunteers">
         <span class="stat-value" id="statVolunteers">0</span>
-        <span class="stat-label">Volunteers</span>
+        <span class="stat-label">Volunteers ⛶</span>
       </div>
       <div class="stat-card">
         <span class="stat-value" id="statResolved">0</span>
@@ -84,6 +84,17 @@
           </svg>
           <p>No active incidents</p>
         </div>
+      </div>
+    </div>
+
+    <!-- Resolved Incidents (History) -->
+    <div class="sidebar-section" style="margin-top: 10px;">
+      <div class="section-header">
+        <h2>Resolved History</h2>
+        <span class="badge-count" id="resolvedCount" style="background:#475569;">0</span>
+      </div>
+      <div id="resolvedFeed" class="incident-feed" style="max-height: 200px;">
+        <div class="empty-state small">No history</div>
       </div>
     </div>
 
@@ -122,6 +133,11 @@
   <!-- ── MAIN MAP AREA ── -->
   <main class="map-area">
     <div id="map"></div>
+    
+    <div class="map-controls-custom" style="position: absolute; top: 10px; right: 10px; z-index: 1000; background: rgba(15,23,42,0.9); padding: 8px 12px; border-radius: 8px; border: 1px solid #334155; display: flex; align-items: center; gap: 8px;">
+      <label for="toggleVolunteers" style="color: #cbd5e1; font-size: 12px; font-weight: 500; cursor: pointer;">Show Active Volunteers</label>
+      <input type="checkbox" id="toggleVolunteers" checked style="cursor: pointer;" />
+    </div>
 
     <!-- Map overlay — selected incident info -->
     <div class="map-overlay" id="mapOverlay" style="display:none">
@@ -186,6 +202,68 @@
     <div class="modal-footer">
       <button class="btn-reject" id="btnReject">✗ Reject</button>
       <button class="btn-approve" id="btnApprove">✓ Approve Volunteer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Volunteer Database Modal -->
+<div class="modal-overlay hidden" id="volDbModal">
+  <div class="modal-card" style="max-width: 800px; width: 90%;">
+    <div class="modal-header">
+      <h3>Volunteer Database</h3>
+      <button class="modal-close" id="volDbModalClose">✕</button>
+    </div>
+    <div class="modal-body" style="padding: 0; max-height: 60vh; overflow-y: auto;">
+      <table class="db-table" style="width: 100%; text-align: left; border-collapse: collapse;">
+        <thead style="background: #1e293b; position: sticky; top: 0;">
+          <tr>
+            <th style="padding: 12px 16px; color: #94a3b8; font-size: 12px; text-transform: uppercase;">Name</th>
+            <th style="padding: 12px 16px; color: #94a3b8; font-size: 12px; text-transform: uppercase;">Contact</th>
+            <th style="padding: 12px 16px; color: #94a3b8; font-size: 12px; text-transform: uppercase;">Status</th>
+            <th style="padding: 12px 16px; color: #94a3b8; font-size: 12px; text-transform: uppercase;">Online</th>
+          </tr>
+        </thead>
+        <tbody id="volDbTableBody">
+          <!-- Populated by JS -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Incident Report / History Modal -->
+<div class="modal-overlay hidden" id="incidentReportModal">
+  <div class="modal-card" style="max-width: 600px; width: 90%;">
+    <div class="modal-header">
+      <h3 id="reportTitle">Incident Report</h3>
+      <button class="modal-close" id="reportModalClose">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="report-section">
+        <h4>Victim Details</h4>
+        <p id="reportVictimName" style="color: #f1f5f9; font-weight: 600; font-size: 16px;">—</p>
+        <p id="reportVictimPhone" style="color: #94a3b8; font-size: 13px;">—</p>
+        <p id="reportTime" style="color: #94a3b8; font-size: 12px; margin-top: 4px;">—</p>
+      </div>
+      
+      <div class="report-section" style="margin-top: 24px;">
+        <h4>Responding Volunteers (Who Saved Whom)</h4>
+        <div id="reportVolunteersList" style="margin-top: 8px; background: rgba(0,0,0,0.2); border-radius: 8px; padding: 12px; max-height: 150px; overflow-y: auto;">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+      
+      <div class="report-section" style="margin-top: 24px;">
+        <h4>Audio Evidence Playback</h4>
+        <p style="font-size: 12px; color: #64748b; margin-bottom: 8px;">Continuous playback of all 5-second audio chunks collected during this incident.</p>
+        <div style="background: rgba(15,23,42,0.5); border: 1px solid #334155; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span id="audioProgressText" style="color: #f1f5f9; font-size: 13px; font-weight: 500;">0 / 0 chunks loaded</span>
+            <button id="btnPlayEvidence" class="btn-primary" style="background: #3b82f6; padding: 6px 12px; font-size: 13px;" disabled>Play Evidence</button>
+          </div>
+          <audio id="evidenceAudioPlayer" controls style="width: 100%; height: 32px;"></audio>
+        </div>
+      </div>
     </div>
   </div>
 </div>

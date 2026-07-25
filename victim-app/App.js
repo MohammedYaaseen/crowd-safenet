@@ -44,11 +44,29 @@ export default function SOSScreen() {
     }
   }, [isAlertActive]);
 
-  // Load JWT token on mount
+  // Load or generate JWT token on mount
   useEffect(() => {
     (async () => {
-      const savedToken = await SecureStore.getItemAsync('safenet_token');
-      if (savedToken) setToken(savedToken);
+      let savedToken = await SecureStore.getItemAsync('safenet_token');
+      if (!savedToken) {
+        try {
+          // Auto-register a random victim account for testing
+          const randomSuffix = Math.floor(Math.random() * 100000);
+          const res = await axios.post(`${SERVER_URL}/api/auth/register`, {
+            name: `Test Victim ${randomSuffix}`,
+            email: `victim${randomSuffix}@test.local`,
+            phone: `5550${randomSuffix}`,
+            password: 'password',
+            role: 'victim'
+          });
+          savedToken = res.data.token;
+          await SecureStore.setItemAsync('safenet_token', savedToken);
+          console.log('[Auth] Registered new test victim');
+        } catch (err) {
+          console.error('[Auth] Failed to auto-register:', err.message);
+        }
+      }
+      setToken(savedToken);
     })();
     return () => stopAlert();
   }, []);

@@ -110,11 +110,12 @@ router.get('/stats', async (_req, res) => {
 router.get('/volunteers/all', async (_req, res) => {
   try {
     const result = await pool.query(
-      `SELECT u.id, u.name, u.email, u.phone,
-              vp.status, vp.is_active, vp.id_card_url, vp.last_seen_at
+      `SELECT u.id, u.name, u.email, u.phone, u.created_at,
+              vp.status, vp.is_active, vp.id_card_url, vp.last_seen_at,
+              ST_AsText(vp.location) AS loc_wkt
        FROM volunteer_profiles vp
        JOIN users u ON u.id = vp.user_id
-       ORDER BY vp.updated_at DESC`
+       ORDER BY u.created_at DESC`
     );
     return res.json(result.rows);
   } catch (err) {
