@@ -14,7 +14,7 @@ import axios from 'axios';
 
 // Update this to your computer's local IP address and port 5001!
 // If your IP changes (e.g. you restart your router), you will need to update this again.
-const SERVER_URL = 'http://192.168.29.10:5001'; // Android emulator loopback
+const SERVER_URL = 'https://crowd-backend-mj99.onrender.com/'; // Android emulator loopback
 // const SERVER_URL = 'https://YOUR-NGROK-URL.ngrok.io'; // For physical device
 
 export default function SOSScreen() {
