@@ -15,10 +15,30 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+      },
+      "package": "com.yaseen4120.victimapp"
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "2ccd17fb-935d-48f7-9df7-c9cef8f0d5cf"
+      }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow SafeNet to track your location during an emergency."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow SafeNet to record audio during an emergency."
+        }
+      ]
+    ]
   }
 }
