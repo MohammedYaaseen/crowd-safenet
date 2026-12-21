@@ -15,7 +15,7 @@ import * as SecureStore from 'expo-secure-store';
 import axios from 'axios';
 
 // ── CONFIG ────────────────────────────────────────────────────────────────────
-const SERVER_URL    = 'https://crowd-backend-mj99.onrender.com/'; // Changed to local IP and port 5001
+const SERVER_URL    = 'https://crowd-backend-mj99.onrender.com';
 const BG_TASK_NAME  = 'SAFENET_LOCATION_TASK';
 
 // ── Background Location Task ──────────────────────────────────────────────────
@@ -55,8 +55,6 @@ export default function VolunteerApp() {
   const [name, setName]         = useState('');
   const [phone, setPhone]       = useState('');
   const [idImage, setIdImage]   = useState(null);
-  const [volStatus, setVolStatus] = useState(null); // PENDING | APPROVED | REJECTED
-  const [isActive, setIsActive] = useState(false);
   const [hasIdUploaded, setHasIdUploaded] = useState(false);
 
   // Load saved token

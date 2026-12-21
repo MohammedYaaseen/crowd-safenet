@@ -18,14 +18,10 @@
       },
       "package": "com.yaseen4120.volunteerapp",
       "permissions": [
-        "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION",
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "WRITE_EXTERNAL_STORAGE",
+        "RECORD_AUDIO"
       ]
     },
     "web": {
@@ -35,7 +31,8 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow SafeNet to track your location to dispatch you to emergencies."
+          "locationAlwaysAndWhenInUsePermission": "Allow SafeNet to track your location to dispatch you to emergencies.",
+          "isAndroidBackgroundLocationEnabled": true
         }
       ],
       [
@@ -44,6 +41,12 @@
           "photosPermission": "Allow SafeNet to access your photos so you can upload your volunteer ID card."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9a381938-110f-4e25-8742-ea2d02d226fe"
+      }
+    },
+    "owner": "yaseen4120"
   }
 }
