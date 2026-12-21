@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#060b14"
+    },
     "ios": {
       "supportsTablet": true
     },
@@ -16,19 +21,21 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.yaseen4120.victimapp",
+      "package": "com.yaseen104.victimapp",
       "permissions": [
-        "RECORD_AUDIO"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "extra": {
-      "eas": {
-        "projectId": "2ccd17fb-935d-48f7-9df7-c9cef8f0d5cf"
-      }
-    },
+    "owner": "yaseen104",
     "plugins": [
       [
         "expo-location",
@@ -43,6 +50,11 @@
           "microphonePermission": "Allow SafeNet to record audio during an emergency."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b990da28-181a-4232-9283-fd68d15153d8"
+      }
+    }
   }
 }
