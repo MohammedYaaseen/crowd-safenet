@@ -30,27 +30,44 @@ router.post('/trigger', authenticate, requireRole('victim'), async (req, res) =>
       victim_phone: victimResult.rows[0]?.phone || null,
     };
 
-    // Find nearby APPROVED + ACTIVE volunteers within 2 km using PostGIS
-    const volunteersResult = await pool.query(
-      `SELECT u.id, u.name, u.phone,
-              ST_Distance(
-                vp.location,
-                ST_SetSRID(ST_MakePoint($1, $2), 4326)::GEOGRAPHY
-              ) AS distance_meters
-       FROM volunteer_profiles vp
-       JOIN users u ON u.id = vp.user_id
-       WHERE vp.status = 'APPROVED'
-         AND vp.is_active = TRUE
-         AND ST_DWithin(
-               vp.location,
-               ST_SetSRID(ST_MakePoint($1, $2), 4326)::GEOGRAPHY,
-               2000
-             )
-       ORDER BY distance_meters ASC`,
-      [lng, lat]
-    );
+    // Dynamic Radius Expansion: try 2 km -> 5 km -> 10 km using PostGIS (GiST R-Tree + WGS 84 geodesic)
+    // Stops at the smallest radius that yields at least one approved & active volunteer.
+    const SEARCH_RADII_METERS = [2000, 5000, 10000];
+    let nearbyVolunteers = [];
+    let usedRadiusMeters = SEARCH_RADII_METERS[0];
 
-    const nearbyVolunteers = volunteersResult.rows;
+    for (const radiusMeters of SEARCH_RADII_METERS) {
+      const volunteersResult = await pool.query(
+        `SELECT u.id, u.name, u.phone,
+                ST_Distance(
+                  vp.location,
+                  ST_SetSRID(ST_MakePoint($1, $2), 4326)::GEOGRAPHY
+                ) AS distance_meters
+         FROM volunteer_profiles vp
+         JOIN users u ON u.id = vp.user_id
+         WHERE vp.status = 'APPROVED'
+           AND vp.is_active = TRUE
+           AND ST_DWithin(
+                 vp.location,
+                 ST_SetSRID(ST_MakePoint($1, $2), 4326)::GEOGRAPHY,
+                 $3
+               )
+         ORDER BY distance_meters ASC`,
+        [lng, lat, radiusMeters]
+      );
+      usedRadiusMeters = radiusMeters;
+      if (volunteersResult.rows.length > 0) {
+        nearbyVolunteers = volunteersResult.rows;
+        break;
+      }
+    }
+
+    // Persist the effective radius used for this incident
+    await pool.query(
+      `UPDATE incidents SET search_radius_meters = $1 WHERE id = $2`,
+      [usedRadiusMeters, incident.id]
+    );
+    incident.search_radius_meters = usedRadiusMeters;
 
     // Insert notified volunteers into join table
     for (const v of nearbyVolunteers) {
@@ -68,6 +85,7 @@ router.post('/trigger', authenticate, requireRole('victim'), async (req, res) =>
       io.to('dashboard').emit('dashboard:new_incident', {
         incident,
         nearbyVolunteers,
+        searchRadiusMeters: usedRadiusMeters,
       });
       // Notify each nearby volunteer
       for (const v of nearbyVolunteers) {
@@ -75,6 +93,8 @@ router.post('/trigger', authenticate, requireRole('victim'), async (req, res) =>
           incidentId: incident.id,
           victimLat: lat,
           victimLng: lng,
+          distanceMeters: Math.round(v.distance_meters),
+          searchRadiusMeters: usedRadiusMeters,
           timestamp: incident.created_at,
         });
       }
@@ -82,6 +102,7 @@ router.post('/trigger', authenticate, requireRole('victim'), async (req, res) =>
 
     return res.status(201).json({
       incident,
+      searchRadiusMeters: usedRadiusMeters,
       notifiedVolunteers: nearbyVolunteers.length,
       volunteers: nearbyVolunteers,
     });

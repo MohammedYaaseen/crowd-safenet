@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS incidents (
                   ) STORED,
   resolution_video_url    TEXT,
   resolution_requested_at TIMESTAMPTZ,
+  search_radius_meters    INTEGER DEFAULT 2000,
   notes           TEXT,
   created_at      TIMESTAMPTZ DEFAULT NOW(),
   resolved_at     TIMESTAMPTZ

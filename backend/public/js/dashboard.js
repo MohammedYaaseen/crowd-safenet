@@ -17,6 +17,8 @@
     victimMarkers:    {},   // { [incidentId]: L.Marker }
     volunteerMarkers: {},   // { [volunteerId]: L.Marker }
     radiusCircles:    {},   // { [incidentId]: L.Circle }
+    routeLines:       {},   // { [`${incidentId}:${volunteerId}`]: L.Polyline }
+    responderCoords:  {},   // { [`${incidentId}:${volunteerId}`]: { incidentId, volunteerId, lat, lng } }
     audioQueue:       [],
     audioPlaying:     false,
     soundEnabled:     true,
@@ -107,7 +109,16 @@
     });
   }
 
-  function addOrUpdateVictimMarker(incidentId, lat, lng) {
+  function radiusColor(radiusMeters) {
+    if (radiusMeters >= 10000) return '#a855f7'; // 10 km expanded
+    if (radiusMeters >= 5000)  return '#f59e0b'; // 5 km expanded
+    return '#e11d48';                            // 2 km default
+  }
+
+  function addOrUpdateVictimMarker(incidentId, lat, lng, radiusMeters) {
+    const effectiveRadius = radiusMeters || state.incidents[incidentId]?.searchRadiusMeters || 2000;
+    const color = radiusColor(effectiveRadius);
+
     if (state.victimMarkers[incidentId]) {
       state.victimMarkers[incidentId].setLatLng([lat, lng]);
     } else {
@@ -115,13 +126,60 @@
         .addTo(map)
         .bindPopup(`<strong>⚠ VICTIM</strong><br>${formatCoords(lat, lng)}`);
       state.victimMarkers[incidentId] = marker;
+    }
 
-      // Draw 2 km radius circle
+    if (state.radiusCircles[incidentId]) {
+      state.radiusCircles[incidentId].setLatLng([lat, lng]);
+      state.radiusCircles[incidentId].setRadius(effectiveRadius);
+      state.radiusCircles[incidentId].setStyle({ color, fillColor: color });
+    } else {
       state.radiusCircles[incidentId] = L.circle([lat, lng], {
-        radius: 2000, color: '#e11d48', fillColor: '#e11d48',
+        radius: effectiveRadius, color, fillColor: color,
         fillOpacity: 0.05, weight: 1.5, dashArray: '6 4',
       }).addTo(map);
     }
+  }
+
+  function formatDistance(meters) {
+    return meters >= 1000
+      ? `${(meters / 1000).toFixed(2)} km`
+      : `${Math.round(meters)} m`;
+  }
+
+  function updateRoutePolyline(incidentId, volunteerId, volLat, volLng) {
+    const inc = state.incidents[incidentId];
+    if (!inc || isNaN(inc.lat) || isNaN(inc.lng)) return;
+
+    const key = `${incidentId}:${volunteerId}`;
+    state.responderCoords[key] = { incidentId, volunteerId, lat: volLat, lng: volLng };
+
+    const points = [[volLat, volLng], [inc.lat, inc.lng]];
+    const distMeters = L.latLng(volLat, volLng).distanceTo(L.latLng(inc.lat, inc.lng));
+    const label = `🔵 Responder · ${formatDistance(distMeters)} away`;
+
+    if (state.routeLines[key]) {
+      state.routeLines[key].setLatLngs(points);
+      state.routeLines[key].setTooltipContent(label);
+    } else {
+      state.routeLines[key] = L.polyline(points, {
+        color: '#38bdf8',
+        weight: 3,
+        opacity: 0.9,
+        dashArray: '8 6',
+      })
+        .bindTooltip(label, { permanent: true, direction: 'center', className: 'route-tooltip' })
+        .addTo(map);
+    }
+  }
+
+  function clearIncidentRouteLines(incidentId) {
+    Object.keys(state.routeLines).forEach(key => {
+      if (key.startsWith(`${incidentId}:`)) {
+        map.removeLayer(state.routeLines[key]);
+        delete state.routeLines[key];
+        delete state.responderCoords[key];
+      }
+    });
   }
 
   function addOrUpdateVolunteerMarker(volunteerId, lat, lng, name) {
@@ -185,6 +243,7 @@
       ? `<span class="incident-status" style="color:#fbbf24; font-weight:700;">⏳ VERIFY VIDEO</span>`
       : `<span class="incident-status status-active">● LIVE</span>`;
 
+    const radiusKm = Math.round((inc.searchRadiusMeters || 2000) / 1000);
     card.innerHTML = `
       <div class="incident-card-header">
         <span class="incident-id">${inc.incidentId.slice(0, 8)}…</span>
@@ -195,7 +254,7 @@
         ${statusBadge}
       </div>
       <div class="incident-coords">${formatCoords(inc.lat, inc.lng)}</div>
-      <div class="incident-vol-count">👥 ${inc.volCount || 0} volunteers notified</div>
+      <div class="incident-vol-count">👥 ${inc.volCount || 0} notified · ${radiusKm} km radius</div>
       ${isPendingVerify ? `<div style="margin-top:6px; font-size:11px; color:#fbbf24; font-weight:600;">🎥 Click to review safety video</div>` : ''}
     `;
     card.onclick = () => {
@@ -306,6 +365,7 @@
         map.removeLayer(state.radiusCircles[incidentId]);
         delete state.radiusCircles[incidentId];
       }
+      clearIncidentRouteLines(incidentId);
 
       // Update card
       const card = document.querySelector(`[data-incident-id="${incidentId}"]`);
@@ -440,22 +500,27 @@
     console.log('[Dashboard] New incident:', data);
     playAlertSound();
 
-    const incidentId = data.incidentId || data.incident?.id;
-    const lat        = parseFloat(data.lat ?? data.incident?.trigger_lat);
-    const lng        = parseFloat(data.lng ?? data.incident?.trigger_lng);
-    const volCount   = data.nearbyVolunteers?.length ?? state.incidents[incidentId]?.volCount ?? 0;
-    const victimName  = data.incident?.victim_name || state.incidents[incidentId]?.victimName || 'Unknown Victim';
-    const victimPhone = data.incident?.victim_phone || state.incidents[incidentId]?.victimPhone || null;
-    const timestamp   = data.timestamp || data.incident?.created_at || new Date().toISOString();
+    const incidentId         = data.incidentId || data.incident?.id;
+    const lat                = parseFloat(data.lat ?? data.incident?.trigger_lat);
+    const lng                = parseFloat(data.lng ?? data.incident?.trigger_lng);
+    const volCount           = data.nearbyVolunteers?.length ?? state.incidents[incidentId]?.volCount ?? 0;
+    const searchRadiusMeters = data.searchRadiusMeters || data.incident?.search_radius_meters || 2000;
+    const victimName         = data.incident?.victim_name || state.incidents[incidentId]?.victimName || 'Unknown Victim';
+    const victimPhone        = data.incident?.victim_phone || state.incidents[incidentId]?.victimPhone || null;
+    const timestamp          = data.timestamp || data.incident?.created_at || new Date().toISOString();
 
-    state.incidents[incidentId] = { incidentId, lat, lng, status: 'ACTIVE', timestamp, victimName, victimPhone, volCount };
+    state.incidents[incidentId] = {
+      incidentId, lat, lng, status: 'ACTIVE', timestamp,
+      victimName, victimPhone, volCount, searchRadiusMeters,
+    };
 
-    addOrUpdateVictimMarker(incidentId, lat, lng);
+    addOrUpdateVictimMarker(incidentId, lat, lng, searchRadiusMeters);
     renderIncidentCard(state.incidents[incidentId]);
     focusIncident(incidentId);
     refreshStats();
 
-    toast(`🚨 New emergency at ${formatCoords(lat, lng)}`, 'error');
+    const radiusLabel = `${Math.round(searchRadiusMeters / 1000)} km`;
+    toast(`🚨 New emergency at ${formatCoords(lat, lng)} (${radiusLabel} radius, ${volCount} notified)`, 'error');
   });
 
   // Victim location streaming
@@ -466,6 +531,12 @@
       state.incidents[incidentId].lng = lng;
     }
     addOrUpdateVictimMarker(incidentId, lat, lng);
+    // Keep any live responder route polylines attached to the moving victim
+    Object.values(state.responderCoords).forEach(r => {
+      if (r.incidentId === incidentId) {
+        updateRoutePolyline(incidentId, r.volunteerId, r.lat, r.lng);
+      }
+    });
     if (state.selectedIncident === incidentId) {
       document.getElementById('overlayCoords').textContent = formatCoords(lat, lng);
     }
@@ -473,8 +544,11 @@
 
   // Volunteer moving to victim
   socket.on('alert:volunteer_moving', (data) => {
-    const { volunteerId, lat, lng } = data;
+    const { incidentId, volunteerId, lat, lng } = data;
     addOrUpdateVolunteerMarker(volunteerId, lat, lng);
+    if (incidentId) {
+      updateRoutePolyline(incidentId, volunteerId, lat, lng);
+    }
   });
 
   // Volunteer accepted
@@ -496,6 +570,7 @@
       map.removeLayer(state.radiusCircles[incidentId]);
       delete state.radiusCircles[incidentId];
     }
+    clearIncidentRouteLines(incidentId);
     const card = document.querySelector(`[data-incident-id="${incidentId}"]`);
     if (card) {
       card.querySelector('.incident-status').textContent = '✓ RESOLVED';
@@ -644,10 +719,11 @@
         victimName: inc.victim_name || 'Unknown Victim',
         victimPhone: inc.victim_phone || null,
         volCount: parseInt(inc.volunteer_count || 0, 10),
+        searchRadiusMeters: parseInt(inc.search_radius_meters || 2000, 10),
         resolutionVideoUrl: inc.resolution_video_url || null,
         resolutionRequestedAt: inc.resolution_requested_at || null,
       };
-      addOrUpdateVictimMarker(incidentId, lat, lng);
+      addOrUpdateVictimMarker(incidentId, lat, lng, state.incidents[incidentId].searchRadiusMeters);
       renderIncidentCard(state.incidents[incidentId]);
     });
   }

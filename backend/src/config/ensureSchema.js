@@ -9,7 +9,8 @@ async function ensureSchema() {
     await pool.query(`
       ALTER TABLE incidents
         ADD COLUMN IF NOT EXISTS resolution_video_url TEXT,
-        ADD COLUMN IF NOT EXISTS resolution_requested_at TIMESTAMPTZ;
+        ADD COLUMN IF NOT EXISTS resolution_requested_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS search_radius_meters INTEGER DEFAULT 2000;
     `);
 
     // Update status CHECK constraint to include PENDING_VERIFICATION

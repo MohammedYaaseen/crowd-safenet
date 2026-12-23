@@ -76,6 +76,7 @@ router.get('/incidents', async (req, res) => {
     const result = await pool.query(
       `SELECT i.id, i.status, i.trigger_lat, i.trigger_lng,
               i.resolution_video_url, i.resolution_requested_at,
+              i.search_radius_meters,
               i.created_at, i.resolved_at,
               u.name AS victim_name, u.phone AS victim_phone,
               COUNT(iv.id) AS volunteer_count
