@@ -181,7 +181,7 @@
       <div class="incident-coords">${formatCoords(inc.lat, inc.lng)}</div>
       <div class="incident-vol-count">👥 ${inc.volCount || 0} volunteers notified</div>
     `;
-    card.addEventListener('click', () => focusIncident(inc.incidentId));
+    card.onclick = () => focusIncident(inc.incidentId);
 
     // Update badge count
     document.getElementById('incidentCount').textContent =
@@ -252,6 +252,7 @@
       document.getElementById('vetModal').classList.add('hidden');
       refreshVetting();
       refreshStats();
+      fetchResolvedIncidents();
     }
   });
 
@@ -291,6 +292,7 @@
         card.querySelector('.incident-status').className = 'incident-status status-resolved';
       }
       refreshStats();
+      fetchResolvedIncidents();
     }
   });
 
@@ -362,12 +364,13 @@
     playAlertSound();
 
     const incidentId = data.incidentId || data.incident?.id;
-    const lat        = data.lat || data.incident?.trigger_lat;
-    const lng        = data.lng || data.incident?.trigger_lng;
-    const volCount   = data.nearbyVolunteers?.length || 0;
-    const victimName = data.incident?.victim_name || '—';
+    const lat        = parseFloat(data.lat ?? data.incident?.trigger_lat);
+    const lng        = parseFloat(data.lng ?? data.incident?.trigger_lng);
+    const volCount   = data.nearbyVolunteers?.length ?? state.incidents[incidentId]?.volCount ?? 0;
+    const victimName = data.incident?.victim_name || state.incidents[incidentId]?.victimName || 'Unknown Victim';
+    const timestamp  = data.timestamp || data.incident?.created_at || new Date().toISOString();
 
-    state.incidents[incidentId] = { incidentId, lat, lng, timestamp: data.timestamp || new Date().toISOString(), victimName, volCount };
+    state.incidents[incidentId] = { incidentId, lat, lng, timestamp, victimName, volCount };
 
     addOrUpdateVictimMarker(incidentId, lat, lng);
     renderIncidentCard(state.incidents[incidentId]);
@@ -407,13 +410,26 @@
   // Alert resolved
   socket.on('alert:resolved', (data) => {
     const { incidentId } = data;
+    if (state.victimMarkers[incidentId]) {
+      map.removeLayer(state.victimMarkers[incidentId]);
+      delete state.victimMarkers[incidentId];
+    }
+    if (state.radiusCircles[incidentId]) {
+      map.removeLayer(state.radiusCircles[incidentId]);
+      delete state.radiusCircles[incidentId];
+    }
     const card = document.querySelector(`[data-incident-id="${incidentId}"]`);
     if (card) {
       card.querySelector('.incident-status').textContent = '✓ RESOLVED';
       card.querySelector('.incident-status').className = 'incident-status status-resolved';
     }
+    if (state.selectedIncident === incidentId) {
+      document.getElementById('mapOverlay').style.display = 'none';
+      state.selectedIncident = null;
+    }
     toast(`Incident ${incidentId.slice(0, 8)} resolved`, 'success');
     refreshStats();
+    fetchResolvedIncidents();
   });
 
   // Audio chunk received
@@ -501,6 +517,27 @@
     else map.removeLayer(activeVolLayerGroup);
   });
 
+  // ── Load Active Incidents on Startup/Refresh ────────────────────────────────
+  async function fetchActiveIncidents() {
+    const data = await api('GET', '/api/admin/incidents?status=ACTIVE');
+    if (!data || !data.length) return;
+    data.forEach(inc => {
+      const incidentId = inc.id;
+      const lat = parseFloat(inc.trigger_lat);
+      const lng = parseFloat(inc.trigger_lng);
+      state.incidents[incidentId] = {
+        incidentId,
+        lat,
+        lng,
+        timestamp: inc.created_at,
+        victimName: inc.victim_name || 'Unknown Victim',
+        volCount: parseInt(inc.volunteer_count || 0, 10),
+      };
+      addOrUpdateVictimMarker(incidentId, lat, lng);
+      renderIncidentCard(state.incidents[incidentId]);
+    });
+  }
+
   // ── Phase 3: Resolved History ───────────────────────────────────────────────
   async function fetchResolvedIncidents() {
     const data = await api('GET', '/api/admin/incidents?status=RESOLVED');
@@ -549,10 +586,11 @@
     
     // Fetch deep details (Who saved whom)
     const incData = await api('GET', `/api/incident/${incidentId}`);
-    if (incData) {
-      document.getElementById('reportVictimName').textContent = incData.victim?.name || 'Unknown';
-      document.getElementById('reportVictimPhone').textContent = incData.victim?.phone || 'No phone';
-      document.getElementById('reportTime').textContent = `Reported: ${new Date(incData.created_at).toLocaleString()}`;
+    if (incData && incData.incident) {
+      const inc = incData.incident;
+      document.getElementById('reportVictimName').textContent = inc.victim_name || 'Unknown';
+      document.getElementById('reportVictimPhone').textContent = inc.victim_phone || 'No phone';
+      document.getElementById('reportTime').textContent = `Reported: ${new Date(inc.created_at).toLocaleString()}`;
       
       const vList = document.getElementById('reportVolunteersList');
       vList.innerHTML = '';
@@ -625,6 +663,7 @@
 
   // ── Init ────────────────────────────────────────────────────────────────────
   refreshStats();
+  fetchActiveIncidents();
   fetchVolunteersAndPlot();
   fetchResolvedIncidents();
   setInterval(refreshStats, 30000);

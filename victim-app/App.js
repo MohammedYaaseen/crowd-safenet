@@ -23,11 +23,14 @@ export default function SOSScreen() {
   const [incidentId, setIncidentId]         = useState(null);
   const [token, setToken]                   = useState(null);
 
-  const socketRef      = useRef(null);
-  const recordingRef   = useRef(null);
-  const locationSubRef = useRef(null);
-  const pulseAnim      = useRef(new Animated.Value(1)).current;
-  const chunkIndexRef  = useRef(0);
+  const socketRef        = useRef(null);
+  const recordingRef     = useRef(null);
+  const locationSubRef   = useRef(null);
+  const isAlertActiveRef = useRef(false);
+  const tokenRef         = useRef(null);
+  const incidentIdRef    = useRef(null);
+  const pulseAnim        = useRef(new Animated.Value(1)).current;
+  const chunkIndexRef    = useRef(0);
 
   // Pulsing animation for SOS button when active
   useEffect(() => {
@@ -44,36 +47,43 @@ export default function SOSScreen() {
     }
   }, [isAlertActive]);
 
+  // Helper: ensure we have a valid JWT token (retries if Render was sleeping on startup)
+  const ensureAuthToken = async () => {
+    if (tokenRef.current) return tokenRef.current;
+    let savedToken = await SecureStore.getItemAsync('safenet_token');
+    if (!savedToken) {
+      const randomSuffix = Math.floor(Math.random() * 100000);
+      const res = await axios.post(`${SERVER_URL}/api/auth/register`, {
+        name: `Test Victim ${randomSuffix}`,
+        email: `victim${randomSuffix}@test.local`,
+        phone: `5550${randomSuffix}`,
+        password: 'password',
+        role: 'victim',
+      });
+      savedToken = res.data.token;
+      await SecureStore.setItemAsync('safenet_token', savedToken);
+      console.log('[Auth] Registered new test victim');
+    }
+    tokenRef.current = savedToken;
+    setToken(savedToken);
+    return savedToken;
+  };
+
   // Load or generate JWT token on mount
   useEffect(() => {
     (async () => {
-      let savedToken = await SecureStore.getItemAsync('safenet_token');
-      if (!savedToken) {
-        try {
-          // Auto-register a random victim account for testing
-          const randomSuffix = Math.floor(Math.random() * 100000);
-          const res = await axios.post(`${SERVER_URL}/api/auth/register`, {
-            name: `Test Victim ${randomSuffix}`,
-            email: `victim${randomSuffix}@test.local`,
-            phone: `5550${randomSuffix}`,
-            password: 'password',
-            role: 'victim'
-          });
-          savedToken = res.data.token;
-          await SecureStore.setItemAsync('safenet_token', savedToken);
-          console.log('[Auth] Registered new test victim');
-        } catch (err) {
-          console.error('[Auth] Failed to auto-register:', err.message);
-        }
+      try {
+        await ensureAuthToken();
+      } catch (err) {
+        console.error('[Auth] Failed to auto-register on mount:', err.message);
       }
-      setToken(savedToken);
     })();
-    return () => stopAlert();
+    return () => stopAlert(true);
   }, []);
 
   // ── TRIGGER ALERT ─────────────────────────────────────────────────────────
   const triggerAlert = async () => {
-    if (isAlertActive) return;
+    if (isAlertActiveRef.current) return;
 
     // Permissions
     const { status: locStatus } = await Location.requestForegroundPermissionsAsync();
@@ -88,8 +98,21 @@ export default function SOSScreen() {
     }
 
     Vibration.vibrate([0, 200, 100, 200, 100, 200]);
+    isAlertActiveRef.current = true;
     setIsAlertActive(true);
-    setStatusText('🔴 SOS ACTIVE — Help is on the way');
+    setStatusText('🔴 SOS ACTIVE — Connecting to server…');
+
+    // Ensure auth token exists (retries if Render free tier was sleeping on app launch)
+    let activeToken = tokenRef.current;
+    try {
+      activeToken = await ensureAuthToken();
+    } catch (err) {
+      console.error('[Auth] Retry failed:', err.message);
+      isAlertActiveRef.current = false;
+      setIsAlertActive(false);
+      setStatusText('Server unavailable. Please try again in a moment.');
+      return;
+    }
 
     // Get initial location
     const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
@@ -101,23 +124,34 @@ export default function SOSScreen() {
       const res = await axios.post(
         `${SERVER_URL}/api/incident/trigger`,
         { lat, lng },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { Authorization: `Bearer ${activeToken}` } }
       );
       newIncidentId = res.data.incident.id;
+      incidentIdRef.current = newIncidentId;
       setIncidentId(newIncidentId);
+      setStatusText('🔴 SOS ACTIVE — Help is on the way');
     } catch (err) {
       console.error('[SOS] Incident trigger failed:', err.message);
-      setStatusText('Failed to reach server. Retrying…');
+      setStatusText('Failed to reach server. Please retry.');
+      isAlertActiveRef.current = false;
+      setIsAlertActive(false);
+      return;
     }
 
     // Connect Socket.io
-    const sock = io(SERVER_URL, { auth: { token } });
+    const sock = io(SERVER_URL, { auth: { token: activeToken } });
     socketRef.current = sock;
 
     sock.on('connect', () => {
       console.log('[Socket] Connected as victim');
       if (newIncidentId) {
         sock.emit('victim:alert', { lat, lng, incidentId: newIncidentId });
+      }
+    });
+
+    sock.on('alert:resolved', (data) => {
+      if (!data?.incidentId || data.incidentId === incidentIdRef.current) {
+        stopAlert(true);
       }
     });
 
@@ -133,13 +167,13 @@ export default function SOSScreen() {
     );
 
     // Start audio recording in chunks
-    startAudioRecording(sock, newIncidentId);
+    startAudioRecording(activeToken, newIncidentId);
   };
 
   // ── AUDIO RECORDING IN CHUNKS ─────────────────────────────────────────────
-  const startAudioRecording = async (sock, currentIncidentId) => {
+  const startAudioRecording = async (activeToken, currentIncidentId) => {
     const recordChunk = async () => {
-      if (!isAlertActive && !socketRef.current?.connected) return;
+      if (!isAlertActiveRef.current) return;
       try {
         await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
         const { recording } = await Audio.Recording.createAsync(
@@ -147,23 +181,25 @@ export default function SOSScreen() {
         );
         recordingRef.current = recording;
         await new Promise(res => setTimeout(res, 5000)); // Record 5 second chunk
+        if (!recordingRef.current) return;
         await recording.stopAndUnloadAsync();
+        recordingRef.current = null;
         const uri = recording.getURI();
 
         // Upload audio chunk via HTTP
-        if (uri && token && currentIncidentId) {
+        if (uri && activeToken && currentIncidentId) {
           const formData = new FormData();
           formData.append('audio_chunk', { uri, type: 'audio/m4a', name: `chunk_${chunkIndexRef.current}.m4a` });
           await axios.post(
             `${SERVER_URL}/api/audio/chunk/${currentIncidentId}`,
             formData,
-            { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' } }
+            { headers: { Authorization: `Bearer ${activeToken}`, 'Content-Type': 'multipart/form-data' } }
           );
           chunkIndexRef.current++;
         }
 
-        // Record next chunk
-        if (isAlertActive) recordChunk();
+        // Record next chunk while SOS remains active
+        if (isAlertActiveRef.current) recordChunk();
       } catch (err) {
         console.error('[Audio Chunk]', err.message);
       }
@@ -172,26 +208,34 @@ export default function SOSScreen() {
   };
 
   // ── STOP ALERT ────────────────────────────────────────────────────────────
-  const stopAlert = async () => {
+  const stopAlert = async (skipApiCall = false) => {
+    isAlertActiveRef.current = false;
     setIsAlertActive(false);
     setStatusText('Press and hold to trigger SOS');
 
     locationSubRef.current?.remove?.();
+    locationSubRef.current = null;
     socketRef.current?.disconnect?.();
+    socketRef.current = null;
 
     if (recordingRef.current) {
-      try { await recordingRef.current.stopAndUnloadAsync(); } catch (_) {}
+      const activeRec = recordingRef.current;
+      recordingRef.current = null;
+      try { await activeRec.stopAndUnloadAsync(); } catch (_) {}
     }
 
-    if (incidentId && token) {
+    const activeIncidentId = incidentIdRef.current;
+    const activeToken = tokenRef.current;
+    if (!skipApiCall && activeIncidentId && activeToken) {
       try {
         await axios.post(
-          `${SERVER_URL}/api/incident/${incidentId}/resolve`,
+          `${SERVER_URL}/api/incident/${activeIncidentId}/resolve`,
           {},
-          { headers: { Authorization: `Bearer ${token}` } }
+          { headers: { Authorization: `Bearer ${activeToken}` } }
         );
       } catch (_) {}
     }
+    incidentIdRef.current = null;
     setIncidentId(null);
     chunkIndexRef.current = 0;
   };

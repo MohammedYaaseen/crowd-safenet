@@ -98,7 +98,7 @@ export default function VolunteerApp() {
         `A woman needs help nearby!\n\nLocation: ${data.victimLat?.toFixed(4)}, ${data.victimLng?.toFixed(4)}`,
         [
           { text: 'Decline', style: 'cancel', onPress: () => setScreen('home') },
-          { text: 'Accept & Respond', onPress: () => acceptAlert(data.incidentId, tok) },
+          { text: 'Accept & Respond', onPress: () => acceptAlert(data.incidentId, tok, data.victimLat, data.victimLng) },
         ],
         { cancelable: false }
       );
@@ -106,7 +106,7 @@ export default function VolunteerApp() {
 
     // Real-time victim location update
     sock.on('alert:location_update', (data) => {
-      setActiveAlert(prev => prev ? { ...prev, lat: data.lat, lng: data.lng } : prev);
+      setActiveAlert(prev => prev ? { ...prev, victimLat: data.lat, victimLng: data.lng } : prev);
     });
 
     sock.on('alert:resolved', () => {
@@ -116,18 +116,19 @@ export default function VolunteerApp() {
     });
   };
 
-  const acceptAlert = async (incidentId, tok) => {
-    if (!socketRef.current) return;
+  const acceptAlert = async (incidentId, tok, victimLat, victimLng) => {
+    if (!socketRef.current || !incidentId) return;
     socketRef.current.emit('volunteer:accept_alert', { incidentId });
     // Start streaming volunteer's location to dashboard
     startLocationStreaming(tok, incidentId);
 
-    // Launch Navigation (Google Maps / Apple Maps)
-    if (activeAlert?.victimLat && activeAlert?.victimLng) {
-      const scheme = Platform.OS === 'ios' ? 'maps:' : 'geo:';
+    // Use explicit coordinates passed in (avoids stale activeAlert closure)
+    const targetLat = victimLat ?? activeAlert?.victimLat;
+    const targetLng = victimLng ?? activeAlert?.victimLng;
+    if (targetLat != null && targetLng != null) {
       const url = Platform.OS === 'ios'
-        ? `maps://app?daddr=${activeAlert.victimLat},${activeAlert.victimLng}`
-        : `google.navigation:q=${activeAlert.victimLat},${activeAlert.victimLng}`;
+        ? `maps://app?daddr=${targetLat},${targetLng}`
+        : `google.navigation:q=${targetLat},${targetLng}`;
       Linking.openURL(url).catch(err => console.error('Error opening maps', err));
     }
   };
@@ -198,8 +199,14 @@ export default function VolunteerApp() {
 
   const uploadId = async () => {
     if (!idImage) { Alert.alert('No image', 'Please select your ID card image.'); return; }
+    const lowerUri = idImage.uri.toLowerCase();
+    const isPng = lowerUri.endsWith('.png');
     const formData = new FormData();
-    formData.append('id_card', { uri: idImage.uri, type: 'image/jpeg', name: 'id_card.jpg' });
+    formData.append('id_card', {
+      uri: idImage.uri,
+      type: isPng ? 'image/png' : 'image/jpeg',
+      name: isPng ? 'id_card.png' : 'id_card.jpg',
+    });
     try {
       await axios.post(`${SERVER_URL}/api/volunteer/upload-id`, formData, {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
@@ -297,7 +304,7 @@ export default function VolunteerApp() {
         </Text>
         <Text style={s.alertInfo}>Navigate to the victim's location immediately.</Text>
         <TouchableOpacity style={[s.btnPrimary, { backgroundColor: '#10b981' }]}
-          onPress={() => acceptAlert(activeAlert?.incidentId, token)}>
+          onPress={() => acceptAlert(activeAlert?.incidentId, token, activeAlert?.victimLat, activeAlert?.victimLng)}>
           <Text style={s.btnText}>✓ Accept & Navigate</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[s.btnPrimary, { backgroundColor: '#374151', marginTop: 10 }]}

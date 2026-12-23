@@ -48,16 +48,14 @@ function initSocket(io) {
      * (incidentId comes from POST /api/incident/trigger REST call done before this)
      */
     socket.on('victim:alert', async ({ lat, lng, incidentId }) => {
-      if (role !== 'victim') return;
+      if (role !== 'victim' || !incidentId) return;
       console.log(`[Socket] victim:alert — incident ${incidentId} at (${lat}, ${lng})`);
 
+      // Join incident room for real-time location/status updates.
+      // Note: POST /api/incident/trigger already emitted dashboard:new_incident
+      // with victim details and nearbyVolunteers count, so we avoid emitting a duplicate
+      // event that would overwrite the volunteer count back to 0.
       socket.join(`incident:${incidentId}`);
-
-      // Notify dashboard
-      io.to('dashboard').emit('dashboard:new_incident', {
-        incidentId, lat, lng, timestamp: new Date().toISOString(),
-        victimSocketId: socket.id,
-      });
     });
 
     /**

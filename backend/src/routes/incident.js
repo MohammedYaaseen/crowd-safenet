@@ -19,7 +19,15 @@ router.post('/trigger', authenticate, requireRole('victim'), async (req, res) =>
        RETURNING id, victim_id, status, trigger_lat, trigger_lng, created_at`,
       [req.user.id, lat, lng]
     );
-    const incident = incidentResult.rows[0];
+    const victimResult = await pool.query(
+      `SELECT name, phone FROM users WHERE id = $1`,
+      [req.user.id]
+    );
+    const incident = {
+      ...incidentResult.rows[0],
+      victim_name: victimResult.rows[0]?.name || 'Unknown Victim',
+      victim_phone: victimResult.rows[0]?.phone || null,
+    };
 
     // Find nearby APPROVED + ACTIVE volunteers within 2 km using PostGIS
     const volunteersResult = await pool.query(
@@ -115,12 +123,18 @@ router.get('/:id', authenticate, requireRole('admin'), async (req, res) => {
 // Close/resolve an incident (victim or admin)
 router.post('/:id/resolve', authenticate, requireRole('victim', 'admin'), async (req, res) => {
   try {
-    const result = await pool.query(
-      `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
-       WHERE id = $1 AND status = 'ACTIVE'
-       RETURNING id`,
-      [req.params.id]
-    );
+    const query = req.user.role === 'admin'
+      ? `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
+         WHERE id = $1 AND status = 'ACTIVE'
+         RETURNING id`
+      : `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
+         WHERE id = $1 AND victim_id = $2 AND status = 'ACTIVE'
+         RETURNING id`;
+    const params = req.user.role === 'admin'
+      ? [req.params.id]
+      : [req.params.id, req.user.id];
+
+    const result = await pool.query(query, params);
     if (!result.rows.length) {
       return res.status(404).json({ error: 'Active incident not found' });
     }

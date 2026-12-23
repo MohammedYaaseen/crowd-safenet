@@ -65,5 +65,8 @@ server.listen(PORT, () => {
   console.log(`\n🚀 SafeNet server running at http://localhost:${PORT}`);
   console.log(`📊 Dashboard      → http://localhost:${PORT}/dashboard.html`);
   console.log(`🔌 Socket.io      → ws://localhost:${PORT}`);
-  console.log(`💾 DB             → ${process.env.DB_NAME}@${process.env.DB_HOST}\n`);
+  const dbLabel = process.env.DB_URL
+    ? 'DB_URL (managed PostgreSQL)'
+    : `${process.env.DB_NAME}@${process.env.DB_HOST}`;
+  console.log(`💾 DB             → ${dbLabel}\n`);
 });
