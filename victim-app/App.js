@@ -7,6 +7,7 @@ import {
   Vibration, StatusBar, Animated, Platform,
 } from 'react-native';
 import * as Location from 'expo-location';
+import * as ImagePicker from 'expo-image-picker';
 import { Audio } from 'expo-av';
 import { io } from 'socket.io-client';
 import * as SecureStore from 'expo-secure-store';
@@ -18,10 +19,12 @@ const SERVER_URL = 'https://crowd-backend-mj99.onrender.com';
 // const SERVER_URL = 'https://YOUR-NGROK-URL.ngrok.io'; // For physical device
 
 export default function SOSScreen() {
-  const [isAlertActive, setIsAlertActive]   = useState(false);
-  const [statusText, setStatusText]         = useState('Press and hold to trigger SOS');
-  const [incidentId, setIncidentId]         = useState(null);
-  const [token, setToken]                   = useState(null);
+  const [isAlertActive, setIsAlertActive]         = useState(false);
+  const [isPendingVerify, setIsPendingVerify]     = useState(false);
+  const [isUploadingVideo, setIsUploadingVideo]   = useState(false);
+  const [statusText, setStatusText]               = useState('Tap to trigger SOS');
+  const [incidentId, setIncidentId]               = useState(null);
+  const [token, setToken]                         = useState(null);
 
   const socketRef        = useRef(null);
   const recordingRef     = useRef(null);
@@ -78,7 +81,7 @@ export default function SOSScreen() {
         console.error('[Auth] Failed to auto-register on mount:', err.message);
       }
     })();
-    return () => stopAlert(true);
+    return () => { stopAlert(); };
   }, []);
 
   // ── TRIGGER ALERT ─────────────────────────────────────────────────────────
@@ -151,7 +154,19 @@ export default function SOSScreen() {
 
     sock.on('alert:resolved', (data) => {
       if (!data?.incidentId || data.incidentId === incidentIdRef.current) {
-        stopAlert(true);
+        Alert.alert('✓ SOS Closed', 'Command Center has verified your safety and closed the alert.');
+        stopAlert();
+      }
+    });
+
+    sock.on('incident:resolution_rejected', (data) => {
+      if (!data?.incidentId || data.incidentId === incidentIdRef.current) {
+        setIsPendingVerify(false);
+        setStatusText('🔴 SOS ACTIVE — Please record a clearer safety video');
+        Alert.alert(
+          'Verification Not Approved',
+          data?.message || 'Command Center could not confirm your safety. SOS remains active.'
+        );
       }
     });
 
@@ -207,11 +222,13 @@ export default function SOSScreen() {
     recordChunk();
   };
 
-  // ── STOP ALERT ────────────────────────────────────────────────────────────
-  const stopAlert = async (skipApiCall = false) => {
+  // ── STOP ALERT (LOCAL CLEANUP AFTER ADMIN VERIFICATION) ──────────────────
+  const stopAlert = async () => {
     isAlertActiveRef.current = false;
     setIsAlertActive(false);
-    setStatusText('Press and hold to trigger SOS');
+    setIsPendingVerify(false);
+    setIsUploadingVideo(false);
+    setStatusText('Tap to trigger SOS');
 
     locationSubRef.current?.remove?.();
     locationSubRef.current = null;
@@ -224,28 +241,98 @@ export default function SOSScreen() {
       try { await activeRec.stopAndUnloadAsync(); } catch (_) {}
     }
 
-    const activeIncidentId = incidentIdRef.current;
-    const activeToken = tokenRef.current;
-    if (!skipApiCall && activeIncidentId && activeToken) {
-      try {
-        await axios.post(
-          `${SERVER_URL}/api/incident/${activeIncidentId}/resolve`,
-          {},
-          { headers: { Authorization: `Bearer ${activeToken}` } }
-        );
-      } catch (_) {}
-    }
     incidentIdRef.current = null;
     setIncidentId(null);
     chunkIndexRef.current = 0;
   };
 
+  // ── RECORD & SUBMIT SAFETY CONFIRMATION VIDEO ─────────────────────────────
+  // Victims CANNOT directly cancel an SOS — prevents coercion/threats from closing alerts.
+  const requestResolveWithVideo = async () => {
+    const activeIncidentId = incidentIdRef.current;
+    const activeToken = tokenRef.current;
+    if (!activeIncidentId || !activeToken) {
+      Alert.alert('Error', 'No active incident found to verify.');
+      return;
+    }
+
+    const { status: camStatus } = await ImagePicker.requestCameraPermissionsAsync();
+    if (camStatus !== 'granted') {
+      Alert.alert('Permission Required', 'Camera permission is needed to record a safety confirmation video.');
+      return;
+    }
+
+    // Temporarily pause chunked mic recording so the camera can claim the microphone cleanly
+    if (recordingRef.current) {
+      const activeRec = recordingRef.current;
+      recordingRef.current = null;
+      try { await activeRec.stopAndUnloadAsync(); } catch (_) {}
+    }
+
+    try {
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        videoMaxDuration: 15,
+        cameraType: ImagePicker.CameraType.front,
+        quality: 0.5,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        // Resume chunked audio recording if user cancelled the camera
+        if (isAlertActiveRef.current) startAudioRecording(activeToken, activeIncidentId);
+        return;
+      }
+
+      const asset = result.assets[0];
+      const lowerUri = (asset.uri || '').toLowerCase();
+      const ext = lowerUri.endsWith('.mov') ? 'mov' : lowerUri.endsWith('.3gp') ? '3gp' : 'mp4';
+      const mimeType = ext === 'mov' ? 'video/quicktime' : ext === '3gp' ? 'video/3gpp' : 'video/mp4';
+
+      setIsUploadingVideo(true);
+      setStatusText('⏳ Uploading safety confirmation video…');
+
+      const formData = new FormData();
+      formData.append('resolution_video', {
+        uri: asset.uri,
+        type: mimeType,
+        name: `safety_${activeIncidentId.slice(0, 8)}.${ext}`,
+      });
+
+      await axios.post(
+        `${SERVER_URL}/api/incident/${activeIncidentId}/request-resolve`,
+        formData,
+        { headers: { Authorization: `Bearer ${activeToken}`, 'Content-Type': 'multipart/form-data' } }
+      );
+
+      setIsPendingVerify(true);
+      setStatusText('⏳ Video sent — waiting for Command Center verification');
+      Alert.alert(
+        'Video Submitted',
+        'Your safety video has been sent to the Command Center. The SOS stays active until an officer verifies you are safe.'
+      );
+    } catch (err) {
+      console.error('[Resolve Video]', err.message);
+      setStatusText('🔴 SOS ACTIVE — Video upload failed, please retry');
+      Alert.alert('Upload Failed', err.response?.data?.error || 'Could not upload safety video. Please try again.');
+      if (isAlertActiveRef.current) startAudioRecording(activeToken, activeIncidentId);
+    } finally {
+      setIsUploadingVideo(false);
+    }
+  };
+
   const handleSOSPress = () => {
+    if (isUploadingVideo) return;
     if (isAlertActive) {
-      Alert.alert('Stop SOS', 'Are you safe? This will cancel the emergency alert.', [
-        { text: 'No, keep SOS active', style: 'cancel' },
-        { text: 'Yes, I am safe', onPress: stopAlert, style: 'destructive' },
-      ]);
+      Alert.alert(
+        isPendingVerify ? 'Safety Video Pending' : 'Verify You Are Safe',
+        isPendingVerify
+          ? 'Command Center is reviewing your video. You can record a new video if needed, but the SOS stays active until verified.'
+          : 'For your protection, you must record a short safety confirmation video (up to 15 seconds). The SOS stays active until the Command Center verifies it.',
+        [
+          { text: 'Keep SOS Active', style: 'cancel' },
+          { text: isPendingVerify ? 'Re-record Video' : 'Record Safety Video', onPress: requestResolveWithVideo },
+        ]
+      );
     } else {
       triggerAlert();
     }
@@ -261,25 +348,42 @@ export default function SOSScreen() {
       </View>
 
       <View style={styles.center}>
-        <Animated.View style={[styles.sosOuter, isAlertActive && styles.sosOuterActive,
-                                { transform: [{ scale: pulseAnim }] }]}>
+        <Animated.View style={[
+          styles.sosOuter,
+          isAlertActive && styles.sosOuterActive,
+          isPendingVerify && { borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.18)', shadowColor: '#f59e0b' },
+          { transform: [{ scale: pulseAnim }] },
+        ]}>
           <TouchableOpacity
-            style={[styles.sosButton, isAlertActive && styles.sosButtonActive]}
+            style={[
+              styles.sosButton,
+              isAlertActive && styles.sosButtonActive,
+              isPendingVerify && { backgroundColor: '#d97706', borderColor: '#fbbf24' },
+            ]}
             onPress={handleSOSPress}
             activeOpacity={0.85}
           >
-            <Text style={styles.sosLabel}>{isAlertActive ? '■ STOP' : 'SOS'}</Text>
-            <Text style={styles.sosHint}>{isAlertActive ? 'Tap to cancel' : 'Tap to activate'}</Text>
+            <Text style={[styles.sosLabel, isPendingVerify && { fontSize: 22, letterSpacing: 1 }]}>
+              {isPendingVerify ? 'VERIFYING' : isAlertActive ? '■ STOP' : 'SOS'}
+            </Text>
+            <Text style={styles.sosHint}>
+              {isPendingVerify ? 'Tap to re-record' : isAlertActive ? 'Record video to close' : 'Tap to activate'}
+            </Text>
           </TouchableOpacity>
         </Animated.View>
 
         <Text style={styles.statusText}>{statusText}</Text>
 
         {isAlertActive && (
-          <View style={styles.activeInfo}>
-            <View style={styles.activeDot} />
-            <Text style={styles.activeInfoText}>
-              Live audio & location streaming to police & nearby volunteers
+          <View style={[
+            styles.activeInfo,
+            isPendingVerify && { borderColor: 'rgba(245,158,11,0.4)', backgroundColor: 'rgba(245,158,11,0.12)' },
+          ]}>
+            <View style={[styles.activeDot, isPendingVerify && { backgroundColor: '#f59e0b' }]} />
+            <Text style={[styles.activeInfoText, isPendingVerify && { color: '#fde68a' }]}>
+              {isPendingVerify
+                ? 'SOS stays active until Command Center verifies your safety video'
+                : 'Live audio & location streaming to police & nearby volunteers'}
             </Text>
           </View>
         )}

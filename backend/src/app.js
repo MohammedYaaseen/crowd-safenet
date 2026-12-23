@@ -60,8 +60,9 @@ app.get('/{*splat}', (_req, res) => {
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────
+const { ensureSchema } = require('./config/ensureSchema');
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
   console.log(`\n🚀 SafeNet server running at http://localhost:${PORT}`);
   console.log(`📊 Dashboard      → http://localhost:${PORT}/dashboard.html`);
   console.log(`🔌 Socket.io      → ws://localhost:${PORT}`);
@@ -69,4 +70,5 @@ server.listen(PORT, () => {
     ? 'DB_URL (managed PostgreSQL)'
     : `${process.env.DB_NAME}@${process.env.DB_HOST}`;
   console.log(`💾 DB             → ${dbLabel}\n`);
+  await ensureSchema();
 });

@@ -51,12 +51,14 @@ CREATE TABLE IF NOT EXISTS incidents (
   id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   victim_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   status          VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
-                  CHECK (status IN ('ACTIVE','RESOLVED','CANCELLED')),
+                  CHECK (status IN ('ACTIVE','PENDING_VERIFICATION','RESOLVED','CANCELLED')),
   trigger_lat     DOUBLE PRECISION NOT NULL,
   trigger_lng     DOUBLE PRECISION NOT NULL,
   trigger_location GEOGRAPHY(POINT, 4326) GENERATED ALWAYS AS (
                     ST_SetSRID(ST_MakePoint(trigger_lng, trigger_lat), 4326)::GEOGRAPHY
                   ) STORED,
+  resolution_video_url    TEXT,
+  resolution_requested_at TIMESTAMPTZ,
   notes           TEXT,
   created_at      TIMESTAMPTZ DEFAULT NOW(),
   resolved_at     TIMESTAMPTZ

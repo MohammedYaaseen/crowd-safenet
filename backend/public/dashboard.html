@@ -165,7 +165,8 @@
             <span class="overlay-value" id="overlayCoords">—</span>
           </div>
         </div>
-        <div class="overlay-actions">
+        <div class="overlay-actions" style="display:flex; flex-direction:column; gap:8px;">
+          <button class="btn-primary" id="btnReviewVideo" style="display:none; background:#f59e0b; color:#0f172a; font-weight:700; width:100%; padding:10px; border-radius:8px; border:none; cursor:pointer;">🎥 Review Safety Video</button>
           <button class="btn-resolve" id="btnResolve">Mark Resolved</button>
         </div>
       </div>
@@ -264,11 +265,41 @@
           <audio id="evidenceAudioPlayer" controls style="width: 100%; height: 32px;"></audio>
         </div>
       </div>
+      <div class="report-section" style="margin-top: 24px;" id="reportVideoSection">
+        <h4>Safety Confirmation Video</h4>
+        <video id="reportResolutionVideo" controls playsinline style="width:100%; max-height:260px; border-radius:8px; background:#000; margin-top:8px; display:none;"></video>
+        <p id="reportVideoEmpty" style="font-size:12px; color:#64748b; margin-top:4px;">No safety confirmation video uploaded.</p>
+      </div>
     </div>
   </div>
 </div>
 
-<!-- Toast notification -->
+<!-- Safety Video Verification Modal -->
+<div class="modal-overlay hidden" id="verifyResolutionModal">
+  <div class="modal-card" style="max-width: 560px; width: 92%;">
+    <div class="modal-header">
+      <h3>🎥 Safety Confirmation Video</h3>
+      <button class="modal-close" id="verifyModalClose">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="margin-bottom:12px;">
+        <h4 id="verifyVictimName" style="color:#f1f5f9; font-size:16px; margin:0;">—</h4>
+        <p id="verifyVictimPhone" style="color:#94a3b8; font-size:13px; margin:2px 0;">—</p>
+        <p id="verifyRequestedAt" style="color:#fbbf24; font-size:12px; margin:4px 0 0;">—</p>
+      </div>
+      <div style="background:#000; border-radius:10px; overflow:hidden; border:1px solid #f59e0b;">
+        <video id="verifyVideoPlayer" controls playsinline style="width:100%; max-height:360px; display:block;"></video>
+      </div>
+      <p style="font-size:12px; color:#cbd5e1; margin-top:10px; line-height:1.5;">
+        Watch carefully for signs of coercion or distress before resolving. If anything looks suspicious, reject to keep the SOS and live tracking active.
+      </p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-reject" id="btnRejectResolution">⚠ Suspect Threat — Keep Active</button>
+      <button class="btn-approve" id="btnApproveResolution">✓ Verify Safe &amp; Resolve</button>
+    </div>
+  </div>
+</div>
 <div class="toast-container" id="toastContainer"></div>
 
 <!-- Dashboard JS -->

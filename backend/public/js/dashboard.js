@@ -149,6 +149,17 @@
     document.getElementById('mapOverlay').style.display   = 'block';
     document.getElementById('btnResolve').dataset.incidentId = incidentId;
 
+    const btnReviewVideo = document.getElementById('btnReviewVideo');
+    if (btnReviewVideo) {
+      if (inc.status === 'PENDING_VERIFICATION' && inc.resolutionVideoUrl) {
+        btnReviewVideo.style.display = 'block';
+        btnReviewVideo.onclick = () => openVerifyResolutionModal(incidentId);
+      } else {
+        btnReviewVideo.style.display = 'none';
+        btnReviewVideo.onclick = null;
+      }
+    }
+
     // Highlight card
     document.querySelectorAll('.incident-card').forEach(c => c.classList.remove('selected'));
     const card = document.querySelector(`[data-incident-id="${incidentId}"]`);
@@ -169,6 +180,11 @@
       feed.prepend(card);
     }
 
+    const isPendingVerify = inc.status === 'PENDING_VERIFICATION';
+    const statusBadge = isPendingVerify
+      ? `<span class="incident-status" style="color:#fbbf24; font-weight:700;">⏳ VERIFY VIDEO</span>`
+      : `<span class="incident-status status-active">● LIVE</span>`;
+
     card.innerHTML = `
       <div class="incident-card-header">
         <span class="incident-id">${inc.incidentId.slice(0, 8)}…</span>
@@ -176,12 +192,18 @@
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between">
         <span class="incident-victim">${inc.victimName || 'Unknown Victim'}</span>
-        <span class="incident-status status-active">● LIVE</span>
+        ${statusBadge}
       </div>
       <div class="incident-coords">${formatCoords(inc.lat, inc.lng)}</div>
       <div class="incident-vol-count">👥 ${inc.volCount || 0} volunteers notified</div>
+      ${isPendingVerify ? `<div style="margin-top:6px; font-size:11px; color:#fbbf24; font-weight:600;">🎥 Click to review safety video</div>` : ''}
     `;
-    card.onclick = () => focusIncident(inc.incidentId);
+    card.onclick = () => {
+      focusIncident(inc.incidentId);
+      if (inc.status === 'PENDING_VERIFICATION' && inc.resolutionVideoUrl) {
+        openVerifyResolutionModal(inc.incidentId);
+      }
+    };
 
     // Update badge count
     document.getElementById('incidentCount').textContent =
@@ -299,6 +321,61 @@
   document.getElementById('overlayClose').addEventListener('click', () =>
     document.getElementById('mapOverlay').style.display = 'none');
 
+  // ── Safety Video Verification Modal ────────────────────────────────────────
+  function openVerifyResolutionModal(incidentId) {
+    const inc = state.incidents[incidentId];
+    if (!inc || !inc.resolutionVideoUrl) return;
+    state.currentVerifyId = incidentId;
+    document.getElementById('verifyVictimName').textContent = inc.victimName || 'Unknown Victim';
+    document.getElementById('verifyVictimPhone').textContent = inc.victimPhone || 'No phone on file';
+    document.getElementById('verifyRequestedAt').textContent = inc.resolutionRequestedAt
+      ? `Video submitted: ${new Date(inc.resolutionRequestedAt).toLocaleString()}`
+      : 'Awaiting verification';
+    const videoEl = document.getElementById('verifyVideoPlayer');
+    videoEl.src = inc.resolutionVideoUrl;
+    videoEl.load();
+    document.getElementById('verifyResolutionModal').classList.remove('hidden');
+  }
+
+  function closeVerifyResolutionModal() {
+    const videoEl = document.getElementById('verifyVideoPlayer');
+    if (videoEl) { videoEl.pause(); videoEl.removeAttribute('src'); videoEl.load(); }
+    document.getElementById('verifyResolutionModal').classList.add('hidden');
+    state.currentVerifyId = null;
+  }
+
+  const verifyModalClose = document.getElementById('verifyModalClose');
+  if (verifyModalClose) verifyModalClose.addEventListener('click', closeVerifyResolutionModal);
+
+  const btnApproveResolution = document.getElementById('btnApproveResolution');
+  if (btnApproveResolution) btnApproveResolution.addEventListener('click', async () => {
+    const incidentId = state.currentVerifyId;
+    if (!incidentId) return;
+    const res = await api('POST', `/api/incident/${incidentId}/resolve`);
+    if (res && !res.error) {
+      toast('Safety verified — incident resolved ✓', 'success');
+      closeVerifyResolutionModal();
+      refreshStats();
+      fetchResolvedIncidents();
+    }
+  });
+
+  const btnRejectResolution = document.getElementById('btnRejectResolution');
+  if (btnRejectResolution) btnRejectResolution.addEventListener('click', async () => {
+    const incidentId = state.currentVerifyId;
+    if (!incidentId) return;
+    const res = await api('POST', `/api/incident/${incidentId}/reject-resolve`);
+    if (res && !res.error) {
+      toast('⚠ Verification rejected — SOS kept ACTIVE!', 'error');
+      if (state.incidents[incidentId]) {
+        state.incidents[incidentId].status = 'ACTIVE';
+        renderIncidentCard(state.incidents[incidentId]);
+        focusIncident(incidentId);
+      }
+      closeVerifyResolutionModal();
+    }
+  });
+
   // ── Audio ────────────────────────────────────────────────────────────────────
   async function processAudioChunk(data) {
     const audioSection = document.getElementById('audioSection');
@@ -367,10 +444,11 @@
     const lat        = parseFloat(data.lat ?? data.incident?.trigger_lat);
     const lng        = parseFloat(data.lng ?? data.incident?.trigger_lng);
     const volCount   = data.nearbyVolunteers?.length ?? state.incidents[incidentId]?.volCount ?? 0;
-    const victimName = data.incident?.victim_name || state.incidents[incidentId]?.victimName || 'Unknown Victim';
-    const timestamp  = data.timestamp || data.incident?.created_at || new Date().toISOString();
+    const victimName  = data.incident?.victim_name || state.incidents[incidentId]?.victimName || 'Unknown Victim';
+    const victimPhone = data.incident?.victim_phone || state.incidents[incidentId]?.victimPhone || null;
+    const timestamp   = data.timestamp || data.incident?.created_at || new Date().toISOString();
 
-    state.incidents[incidentId] = { incidentId, lat, lng, timestamp, victimName, volCount };
+    state.incidents[incidentId] = { incidentId, lat, lng, status: 'ACTIVE', timestamp, victimName, victimPhone, volCount };
 
     addOrUpdateVictimMarker(incidentId, lat, lng);
     renderIncidentCard(state.incidents[incidentId]);
@@ -434,6 +512,38 @@
 
   // Audio chunk received
   socket.on('audio:new_chunk', processAudioChunk);
+
+  // Victim submitted safety confirmation video to request resolving SOS
+  socket.on('dashboard:resolution_requested', (data) => {
+    playAlertSound();
+    const incidentId = data.incidentId || data.incident?.id;
+    const inc = state.incidents[incidentId] || {
+      incidentId,
+      lat: parseFloat(data.incident?.trigger_lat || 0),
+      lng: parseFloat(data.incident?.trigger_lng || 0),
+      timestamp: data.requestedAt || new Date().toISOString(),
+      volCount: 0,
+    };
+    inc.status = 'PENDING_VERIFICATION';
+    inc.resolutionVideoUrl = data.videoUrl || data.incident?.resolution_video_url;
+    inc.resolutionRequestedAt = data.requestedAt || data.incident?.resolution_requested_at;
+    inc.victimName = data.incident?.victim_name || inc.victimName || 'Unknown Victim';
+    inc.victimPhone = data.incident?.victim_phone || inc.victimPhone || null;
+    state.incidents[incidentId] = inc;
+
+    addOrUpdateVictimMarker(incidentId, inc.lat, inc.lng);
+    renderIncidentCard(inc);
+    focusIncident(incidentId);
+    toast(`🎥 Safety video received for ${inc.victimName} — verify before resolving!`, 'info');
+  });
+
+  socket.on('dashboard:resolution_rejected', (data) => {
+    const { incidentId } = data;
+    if (state.incidents[incidentId]) {
+      state.incidents[incidentId].status = 'ACTIVE';
+      renderIncidentCard(state.incidents[incidentId]);
+    }
+  });
 
   // ── Nav Actions ─────────────────────────────────────────────────────────────
   document.getElementById('navUserName').textContent = user.name;
@@ -519,7 +629,7 @@
 
   // ── Load Active Incidents on Startup/Refresh ────────────────────────────────
   async function fetchActiveIncidents() {
-    const data = await api('GET', '/api/admin/incidents?status=ACTIVE');
+    const data = await api('GET', '/api/admin/incidents?status=ACTIVE,PENDING_VERIFICATION');
     if (!data || !data.length) return;
     data.forEach(inc => {
       const incidentId = inc.id;
@@ -529,9 +639,13 @@
         incidentId,
         lat,
         lng,
+        status: inc.status,
         timestamp: inc.created_at,
         victimName: inc.victim_name || 'Unknown Victim',
+        victimPhone: inc.victim_phone || null,
         volCount: parseInt(inc.volunteer_count || 0, 10),
+        resolutionVideoUrl: inc.resolution_video_url || null,
+        resolutionRequestedAt: inc.resolution_requested_at || null,
       };
       addOrUpdateVictimMarker(incidentId, lat, lng);
       renderIncidentCard(state.incidents[incidentId]);
@@ -591,6 +705,20 @@
       document.getElementById('reportVictimName').textContent = inc.victim_name || 'Unknown';
       document.getElementById('reportVictimPhone').textContent = inc.victim_phone || 'No phone';
       document.getElementById('reportTime').textContent = `Reported: ${new Date(inc.created_at).toLocaleString()}`;
+
+      const resVideo = document.getElementById('reportResolutionVideo');
+      const resVideoEmpty = document.getElementById('reportVideoEmpty');
+      if (resVideo && resVideoEmpty) {
+        if (inc.resolution_video_url) {
+          resVideo.src = inc.resolution_video_url;
+          resVideo.style.display = 'block';
+          resVideoEmpty.style.display = 'none';
+        } else {
+          resVideo.removeAttribute('src');
+          resVideo.style.display = 'none';
+          resVideoEmpty.style.display = 'block';
+        }
+      }
       
       const vList = document.getElementById('reportVolunteersList');
       vList.innerHTML = '';

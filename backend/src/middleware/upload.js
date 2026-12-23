@@ -5,7 +5,8 @@ const fs = require('fs');
 // Ensure upload directories exist
 const ID_DIR    = path.join(__dirname, '../../uploads/id_cards');
 const AUDIO_DIR = path.join(__dirname, '../../uploads/audio');
-[ID_DIR, AUDIO_DIR].forEach(dir => { if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); });
+const VIDEO_DIR = path.join(__dirname, '../../uploads/resolution_videos');
+[ID_DIR, AUDIO_DIR, VIDEO_DIR].forEach(dir => { if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true }); });
 
 // --- ID Card Upload ---
 const idCardStorage = multer.diskStorage({
@@ -45,4 +46,30 @@ const uploadAudioChunk = multer({
   limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB per chunk
 }).single('audio_chunk');
 
-module.exports = { uploadIdCard, uploadAudioChunk };
+// --- Safety Confirmation / Resolution Video Upload ---
+const videoStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, VIDEO_DIR),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname) || '.mp4';
+    cb(null, `resolve_${req.params.id}_${Date.now()}${ext}`);
+  },
+});
+
+const videoFilter = (_req, file, cb) => {
+  const allowedExt = /mp4|mov|webm|m4v|3gp|mkv/;
+  const ext = path.extname(file.originalname || '').toLowerCase().replace('.', '');
+  const isVideoMime = (file.mimetype || '').startsWith('video/');
+  if (isVideoMime || allowedExt.test(ext)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Only video files (MP4, MOV, WebM, 3GP) are allowed'));
+  }
+};
+
+const uploadResolutionVideo = multer({
+  storage: videoStorage,
+  fileFilter: videoFilter,
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB max
+}).single('resolution_video');
+
+module.exports = { uploadIdCard, uploadAudioChunk, uploadResolutionVideo };

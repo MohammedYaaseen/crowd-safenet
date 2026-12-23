@@ -58,14 +58,24 @@ router.post('/volunteers/:id/reject', async (req, res) => {
 
 // ---- GET /api/admin/incidents ----
 router.get('/incidents', async (req, res) => {
-  const { status } = req.query; // ?status=ACTIVE
+  const { status } = req.query; // ?status=ACTIVE or ?status=ACTIVE,PENDING_VERIFICATION
   try {
     const params = [];
     let where = '';
-    if (status) { params.push(status); where = `WHERE i.status = $1`; }
+    if (status) {
+      const statuses = status.split(',').map(s => s.trim()).filter(Boolean);
+      if (statuses.length === 1) {
+        params.push(statuses[0]);
+        where = `WHERE i.status = $1`;
+      } else if (statuses.length > 1) {
+        params.push(statuses);
+        where = `WHERE i.status = ANY($1::text[])`;
+      }
+    }
 
     const result = await pool.query(
       `SELECT i.id, i.status, i.trigger_lat, i.trigger_lng,
+              i.resolution_video_url, i.resolution_requested_at,
               i.created_at, i.resolved_at,
               u.name AS victim_name, u.phone AS victim_phone,
               COUNT(iv.id) AS volunteer_count

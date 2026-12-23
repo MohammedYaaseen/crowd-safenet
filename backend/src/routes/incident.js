@@ -2,6 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const pool    = require('../config/db');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { uploadResolutionVideo } = require('../middleware/upload');
 
 // ---- POST /api/incident/trigger ----
 // Victim triggers an emergency alert
@@ -119,22 +120,99 @@ router.get('/:id', authenticate, requireRole('admin'), async (req, res) => {
   }
 });
 
-// ---- POST /api/incident/:id/resolve ----
-// Close/resolve an incident (victim or admin)
-router.post('/:id/resolve', authenticate, requireRole('victim', 'admin'), async (req, res) => {
-  try {
-    const query = req.user.role === 'admin'
-      ? `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
-         WHERE id = $1 AND status = 'ACTIVE'
-         RETURNING id`
-      : `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
-         WHERE id = $1 AND victim_id = $2 AND status = 'ACTIVE'
-         RETURNING id`;
-    const params = req.user.role === 'admin'
-      ? [req.params.id]
-      : [req.params.id, req.user.id];
+// ---- POST /api/incident/:id/request-resolve ----
+// Victim submits a short safety confirmation video to request closing the SOS.
+// The incident stays active (PENDING_VERIFICATION) until an admin verifies the video.
+router.post('/:id/request-resolve', authenticate, requireRole('victim'), (req, res) => {
+  uploadResolutionVideo(req, res, async (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!req.file) return res.status(400).json({ error: 'A safety confirmation video is required' });
 
-    const result = await pool.query(query, params);
+    const relativeUrl = `/uploads/resolution_videos/${req.file.filename}`;
+
+    try {
+      const result = await pool.query(
+        `UPDATE incidents
+         SET status = 'PENDING_VERIFICATION',
+             resolution_video_url = $1,
+             resolution_requested_at = NOW()
+         WHERE id = $2 AND victim_id = $3 AND status IN ('ACTIVE', 'PENDING_VERIFICATION')
+         RETURNING id, victim_id, status, resolution_video_url, resolution_requested_at, trigger_lat, trigger_lng`,
+        [relativeUrl, req.params.id, req.user.id]
+      );
+
+      if (!result.rows.length) {
+        return res.status(404).json({ error: 'Active incident not found for this account' });
+      }
+
+      const incident = result.rows[0];
+      const victimRes = await pool.query(`SELECT name, phone FROM users WHERE id = $1`, [req.user.id]);
+      incident.victim_name = victimRes.rows[0]?.name || 'Unknown Victim';
+      incident.victim_phone = victimRes.rows[0]?.phone || null;
+
+      if (req.app.get('io')) {
+        req.app.get('io').to('dashboard').emit('dashboard:resolution_requested', {
+          incidentId: incident.id,
+          incident,
+          videoUrl: relativeUrl,
+          requestedAt: incident.resolution_requested_at,
+        });
+      }
+
+      return res.json({
+        message: 'Safety video submitted. Waiting for Command Center verification.',
+        incident,
+      });
+    } catch (dbErr) {
+      console.error('[Incident Request Resolve]', dbErr);
+      return res.status(500).json({ error: 'Failed to submit safety verification video' });
+    }
+  });
+});
+
+// ---- POST /api/incident/:id/reject-resolve ----
+// Admin suspects coercion/threat or unclear video — keep SOS active!
+router.post('/:id/reject-resolve', authenticate, requireRole('admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE incidents
+       SET status = 'ACTIVE'
+       WHERE id = $1 AND status = 'PENDING_VERIFICATION'
+       RETURNING id`,
+      [req.params.id]
+    );
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'Pending verification incident not found' });
+    }
+
+    if (req.app.get('io')) {
+      const io = req.app.get('io');
+      io.to(`incident:${req.params.id}`).emit('incident:resolution_rejected', {
+        incidentId: req.params.id,
+        message: 'Command Center could not confirm your safety. SOS remains active.',
+      });
+      io.to('dashboard').emit('dashboard:resolution_rejected', {
+        incidentId: req.params.id,
+      });
+    }
+
+    return res.json({ message: 'Verification rejected. SOS remains ACTIVE.', id: req.params.id });
+  } catch (err) {
+    console.error('[Incident Reject Resolve]', err);
+    return res.status(500).json({ error: 'Failed to reject resolution request' });
+  }
+});
+
+// ---- POST /api/incident/:id/resolve ----
+// Close/resolve an incident — ADMIN ONLY (prevents coerced cancellation on victim device)
+router.post('/:id/resolve', authenticate, requireRole('admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW()
+       WHERE id = $1 AND status IN ('ACTIVE', 'PENDING_VERIFICATION')
+       RETURNING id`,
+      [req.params.id]
+    );
     if (!result.rows.length) {
       return res.status(404).json({ error: 'Active incident not found' });
     }
@@ -143,7 +221,7 @@ router.post('/:id/resolve', authenticate, requireRole('victim', 'admin'), async 
       req.app.get('io').emit('alert:resolved', { incidentId: req.params.id });
     }
 
-    return res.json({ message: 'Incident resolved', id: req.params.id });
+    return res.json({ message: 'Incident verified and resolved', id: req.params.id });
   } catch (err) {
     console.error('[Incident Resolve]', err);
     return res.status(500).json({ error: 'Failed to resolve incident' });
