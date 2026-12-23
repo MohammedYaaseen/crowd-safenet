@@ -61,6 +61,7 @@ app.get('/{*splat}', (_req, res) => {
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 const { ensureSchema } = require('./config/ensureSchema');
+const { isSupabaseStorageConfigured } = require('./config/storage');
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, async () => {
   console.log(`\n🚀 SafeNet server running at http://localhost:${PORT}`);
@@ -69,6 +70,7 @@ server.listen(PORT, async () => {
   const dbLabel = process.env.DB_URL
     ? 'DB_URL (managed PostgreSQL)'
     : `${process.env.DB_NAME}@${process.env.DB_HOST}`;
-  console.log(`💾 DB             → ${dbLabel}\n`);
+  console.log(`💾 DB             → ${dbLabel}`);
+  console.log(`☁️  Media Storage  → ${isSupabaseStorageConfigured() ? 'Supabase Storage' : 'Local disk (ephemeral fallback)'}\n`);
   await ensureSchema();
 });

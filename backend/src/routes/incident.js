@@ -3,6 +3,7 @@ const router  = express.Router();
 const pool    = require('../config/db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { uploadResolutionVideo } = require('../middleware/upload');
+const { persistUploadedFile } = require('../config/storage');
 
 // ---- POST /api/incident/trigger ----
 // Victim triggers an emergency alert
@@ -149,9 +150,9 @@ router.post('/:id/request-resolve', authenticate, requireRole('victim'), (req, r
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'A safety confirmation video is required' });
 
-    const relativeUrl = `/uploads/resolution_videos/${req.file.filename}`;
-
     try {
+      const { storedValue, publicUrl, storage } = await persistUploadedFile(req.file, 'resolution_videos');
+
       const result = await pool.query(
         `UPDATE incidents
          SET status = 'PENDING_VERIFICATION',
@@ -159,7 +160,7 @@ router.post('/:id/request-resolve', authenticate, requireRole('victim'), (req, r
              resolution_requested_at = NOW()
          WHERE id = $2 AND victim_id = $3 AND status IN ('ACTIVE', 'PENDING_VERIFICATION')
          RETURNING id, victim_id, status, resolution_video_url, resolution_requested_at, trigger_lat, trigger_lng`,
-        [relativeUrl, req.params.id, req.user.id]
+        [storedValue, req.params.id, req.user.id]
       );
 
       if (!result.rows.length) {
@@ -175,7 +176,7 @@ router.post('/:id/request-resolve', authenticate, requireRole('victim'), (req, r
         req.app.get('io').to('dashboard').emit('dashboard:resolution_requested', {
           incidentId: incident.id,
           incident,
-          videoUrl: relativeUrl,
+          videoUrl: publicUrl,
           requestedAt: incident.resolution_requested_at,
         });
       }
@@ -183,6 +184,7 @@ router.post('/:id/request-resolve', authenticate, requireRole('victim'), (req, r
       return res.json({
         message: 'Safety video submitted. Waiting for Command Center verification.',
         incident,
+        storage,
       });
     } catch (dbErr) {
       console.error('[Incident Request Resolve]', dbErr);

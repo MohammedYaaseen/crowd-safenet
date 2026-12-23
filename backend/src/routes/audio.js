@@ -4,6 +4,7 @@ const path    = require('path');
 const pool    = require('../config/db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { uploadAudioChunk } = require('../middleware/upload');
+const { persistUploadedFile, resolveMediaUrl } = require('../config/storage');
 
 // ---- POST /api/audio/chunk/:incidentId ----
 // Mobile app posts a raw audio chunk during an active incident
@@ -13,12 +14,10 @@ router.post('/chunk/:incidentId', authenticate, requireRole('victim'), (req, res
     if (!req.file) return res.status(400).json({ error: 'No audio chunk received' });
 
     const { incidentId } = req.params;
-    const relativePath = path.relative(
-      path.join(__dirname, '../../'),
-      req.file.path
-    ).replace(/\\/g, '/');
 
     try {
+      const { storedValue, publicUrl, storage } = await persistUploadedFile(req.file, 'audio');
+
       // Get current chunk count for this incident
       const countResult = await pool.query(
         `SELECT COUNT(*) FROM audio_chunks WHERE incident_id = $1`,
@@ -29,7 +28,7 @@ router.post('/chunk/:incidentId', authenticate, requireRole('victim'), (req, res
       const result = await pool.query(
         `INSERT INTO audio_chunks (incident_id, file_path, chunk_index)
          VALUES ($1, $2, $3) RETURNING id, chunk_index, created_at`,
-        [incidentId, relativePath, chunkIndex]
+        [incidentId, storedValue, chunkIndex]
       );
       const chunk = result.rows[0];
 
@@ -39,12 +38,12 @@ router.post('/chunk/:incidentId', authenticate, requireRole('victim'), (req, res
           incidentId,
           chunkId: chunk.id,
           chunkIndex: chunk.chunk_index,
-          url: `/uploads/audio/${path.basename(req.file.path)}`,
+          url: publicUrl,
           timestamp: chunk.created_at,
         });
       }
 
-      return res.status(201).json({ chunk });
+      return res.status(201).json({ chunk, url: publicUrl, storage });
     } catch (dbErr) {
       console.error('[Audio Chunk]', dbErr);
       return res.status(500).json({ error: 'Failed to save audio chunk' });
@@ -63,10 +62,10 @@ router.get('/:incidentId', authenticate, requireRole('admin'), async (req, res) 
        ORDER BY chunk_index ASC`,
       [req.params.incidentId]
     );
-    // Map to public URLs
+    // Map to public URLs (supports both Supabase Storage URLs and local paths)
     const chunks = result.rows.map(row => ({
       ...row,
-      url: `/uploads/audio/${path.basename(row.file_path)}`,
+      url: resolveMediaUrl(row.file_path, '/uploads/audio/'),
     }));
     return res.json(chunks);
   } catch (err) {

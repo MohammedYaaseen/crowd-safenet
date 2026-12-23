@@ -316,7 +316,9 @@
     document.getElementById('vetDate').textContent  = `Registered: ${new Date(vol.created_at).toLocaleDateString()}`;
     document.getElementById('vetAvatar').textContent = vol.name.charAt(0).toUpperCase();
 
-    const imgUrl = vol.id_card_url ? `/${vol.id_card_url}` : '';
+    const imgUrl = vol.id_card_url
+      ? (/^https?:\/\//i.test(vol.id_card_url) ? vol.id_card_url : `/${vol.id_card_url.replace(/^\/+/, '')}`)
+      : '';
     document.getElementById('vetIdImage').src   = imgUrl;
     document.getElementById('vetIdLink').href   = imgUrl;
     document.getElementById('vetModal').classList.remove('hidden');

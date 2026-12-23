@@ -4,6 +4,7 @@ const path     = require('path');
 const pool     = require('../config/db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { uploadIdCard } = require('../middleware/upload');
+const { persistUploadedFile } = require('../config/storage');
 
 // ---- POST /api/volunteer/upload-id ----
 // Volunteer uploads their government ID card for admin vetting
@@ -12,21 +13,21 @@ router.post('/upload-id', authenticate, requireRole('volunteer'), (req, res) => 
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-    const relativePath = path.relative(
-      path.join(__dirname, '../../'),
-      req.file.path
-    ).replace(/\\/g, '/');
-
     try {
+      const { storedValue, publicUrl, storage } = await persistUploadedFile(req.file, 'id_cards');
       await pool.query(
         `UPDATE volunteer_profiles SET id_card_url = $1, status = 'PENDING', updated_at = NOW()
          WHERE user_id = $2`,
-        [relativePath, req.user.id]
+        [storedValue, req.user.id]
       );
-      return res.json({ message: 'ID card uploaded. Awaiting admin approval.', file: relativePath });
+      return res.json({
+        message: 'ID card uploaded. Awaiting admin approval.',
+        file: publicUrl,
+        storage,
+      });
     } catch (dbErr) {
       console.error('[Volunteer Upload ID]', dbErr);
-      return res.status(500).json({ error: 'Database update failed' });
+      return res.status(500).json({ error: 'ID upload failed' });
     }
   });
 });
